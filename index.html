@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>西洋棋復盤工具</title>
+    <script>
+        // 深色／淺色：沒選過就跟系統，選過就記住
+        try { var t = localStorage.getItem('colorTheme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+    </script>
 
     <link rel="stylesheet" href="css/chessboard-1.0.0.min.css">
 
@@ -23,7 +27,72 @@
             --red-light: #ffe4e6;
             --orange-light: #fffbeb;
             --yellow-light: #fefce8;
+            --green-light: #dcfce7;
+            --blue-border: #bfdbfe;
+            --green-border: #bbf7d0;
+            --yellow-border: #fde047;
+            --orange-border: #fcd34d;
+            --red-border: #fda4af;
+            --accent: #2563eb;
+            --accent-hover: #1d4ed8;
+            --shadow: rgba(0,0,0,0.05);
+            color-scheme: light;
         }
+        /* 深色模式的顏色 */
+        :root[data-theme="dark"] {
+            --bg-color: #0f1115;
+            --card-bg: #1a1d24;
+            --border-color: #2e333d;
+            --text-primary: #e7e9ee;
+            --text-secondary: #a1a7b3;
+            --blue-light: #1e2c49;
+            --red-light: #3d1d24;
+            --orange-light: #3a2a14;
+            --yellow-light: #353016;
+            --green-light: #173323;
+            --blue-border: #2f4b7c;
+            --green-border: #24543a;
+            --yellow-border: #6b5d1c;
+            --orange-border: #7a5520;
+            --red-border: #7a2f3c;
+            --accent: #3b82f6;
+            --accent-hover: #60a5fa;
+            --shadow: rgba(0,0,0,0.4);
+            color-scheme: dark;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-theme="light"]) {
+                --bg-color: #0f1115;
+                --card-bg: #1a1d24;
+                --border-color: #2e333d;
+                --text-primary: #e7e9ee;
+                --text-secondary: #a1a7b3;
+                --blue-light: #1e2c49;
+                --red-light: #3d1d24;
+                --orange-light: #3a2a14;
+                --yellow-light: #353016;
+                --green-light: #173323;
+                --blue-border: #2f4b7c;
+                --green-border: #24543a;
+                --yellow-border: #6b5d1c;
+                --orange-border: #7a5520;
+                --red-border: #7a2f3c;
+                --accent: #3b82f6;
+                --accent-hover: #60a5fa;
+                --shadow: rgba(0,0,0,0.4);
+                color-scheme: dark;
+            }
+        }
+        body, #input-section, #board-card, #sidebar { transition: background-color .25s, color .25s, border-color .25s; }
+        textarea, select, input, button { color: var(--text-primary); }
+        #pgn-text-input, #board-options select { background-color: var(--card-bg); }
+        /* 深色／淺色切換按鈕（放在棋盤選項列） */
+        #theme-toggle {
+            font: inherit; font-size: 0.9em; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+            background-color: var(--card-bg); color: var(--text-primary); border: 1px solid var(--border-color);
+            box-shadow: 0 2px 6px var(--shadow);
+        }
+        #theme-toggle:hover { border-color: var(--accent); }
         html, body {
             height: 100%;
             margin: 0;
@@ -60,15 +129,15 @@
             background-color: var(--card-bg);
             border-radius: 8px;
             padding: 20px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            box-shadow: 0 4px 6px var(--shadow);
             border: 1px solid var(--border-color);
             display: flex;
             flex-direction: column;
         }
         #input-section h4 { margin-top: 0; margin-bottom: 10px;}
         #pgn-text-input { width: 100%; flex-grow: 1; min-height: 150px; margin-top: 10px; border: 1px solid var(--border-color); border-radius: 4px; padding: 8px; margin-bottom: 15px; }
-        #analyze-button { font-size: 1.1em; padding: 12px 16px; width: 100%; background-color: #2563eb; color: white; border: none; border-radius: 6px; cursor: pointer; transition: background-color 0.2s; margin-top: auto; }
-        #analyze-button:hover { background-color: #1d4ed8; }
+        #analyze-button { font-size: 1.1em; padding: 12px 16px; width: 100%; background-color: var(--accent); color: white; border: none; border-radius: 6px; cursor: pointer; transition: background-color 0.2s; margin-top: auto; }
+        #analyze-button:hover { background-color: var(--accent-hover); }
 
         /* --- 中間：棋盤區 --- */
         #board-section {
@@ -82,7 +151,7 @@
             background-color: var(--card-bg);
             border-radius: 8px;
             padding: 20px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            box-shadow: 0 4px 6px var(--shadow);
             border: 1px solid var(--border-color);
             width: fit-content;
             height: fit-content;
@@ -135,7 +204,7 @@
             background-color: var(--card-bg);
             border-radius: 8px;
             padding: 20px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            box-shadow: 0 4px 6px var(--shadow);
             border: 1px solid var(--border-color);
             display: flex;
             flex-direction: column;
@@ -199,13 +268,13 @@
         /* 最佳 (Best Move) - 淺藍色背景 */
         .analysis-detail-good.quality-best {
             background-color: var(--blue-light);
-            border: 1px solid #bfdbfe;
+            border: 1px solid var(--blue-border);
         }
 
         /* 太棒了 (Excellent) - 淺綠色背景 */
         .analysis-detail-good.quality-excellent {
-            background-color: #dcfce7;
-            border: 1px solid #bbf7d0;
+            background-color: var(--green-light);
+            border: 1px solid var(--green-border);
         }
 
         /* 很棒 (Good) & 開局 (Book) - 淺灰色背景 */
@@ -214,9 +283,9 @@
             border: 1px solid var(--border-color);
             font-weight: normal; /* "Good" 和 "Book" 不需要粗體 */
         }
-        .move-item-col.inaccuracy .analysis-detail { background-color: var(--yellow-light); border: 1px solid #fde047; }
-        .move-item-col.mistake .analysis-detail { background-color: var(--orange-light); border: 1px solid #fcd34d; }
-        .move-item-col.blunder .analysis-detail { background-color: var(--red-light); border: 1px solid #fda4af; }
+        .move-item-col.inaccuracy .analysis-detail { background-color: var(--yellow-light); border: 1px solid var(--yellow-border); }
+        .move-item-col.mistake .analysis-detail { background-color: var(--orange-light); border: 1px solid var(--orange-border); }
+        .move-item-col.blunder .analysis-detail { background-color: var(--red-light); border: 1px solid var(--red-border); }
 
 /* --- 棋盤格子樣式 --- */
         /* 使用 [class*="..."] 選擇器來匹配 chessboard.js 的動態 class 名稱
@@ -245,6 +314,10 @@
          * 'isolation: isolate' 是關鍵。
          * 它讓這個 div 成為一個獨立的圖層世界。
         */
+        /* 深色模式下把靜音圖示反白 */
+        :root[data-theme="dark"] #mute-icon { filter: invert(1); }
+        @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #mute-icon { filter: invert(1); } }
+
         .highlight-last-move {
             position: relative; 
             isolation: isolate; /* 建立新的堆疊上下文 */
@@ -328,6 +401,9 @@
                               <option value="neo">Neo</option>
                           </select>
                       </div>
+                      <div>
+                          <button id="theme-toggle" type="button" aria-label="切換深色／淺色模式"></button>
+                      </div>
                 </div>
             </div> 
         </div> 
@@ -370,6 +446,26 @@
 
     <!-- 我們的 JS -->
     <script src="app.js"></script>
+    <script>
+        // 深色／淺色切換
+        (function () {
+            var btn = document.getElementById('theme-toggle');
+            var mq = window.matchMedia('(prefers-color-scheme: dark)');
+            function current() {
+                var t = document.documentElement.getAttribute('data-theme');
+                return t || (mq.matches ? 'dark' : 'light');
+            }
+            function label() { btn.textContent = current() === 'dark' ? '淺色模式' : '深色模式'; }
+            btn.addEventListener('click', function () {
+                var next = current() === 'dark' ? 'light' : 'dark';
+                document.documentElement.setAttribute('data-theme', next);
+                try { localStorage.setItem('colorTheme', next); } catch (e) {}
+                label();
+            });
+            mq.addEventListener && mq.addEventListener('change', label);
+            label();
+        })();
+    </script>
 
     <!-- 聲音 -->
     <audio id="move-sound" src="sounds/move-self.mp3" preload="auto"></audio>
