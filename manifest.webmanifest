@@ -8,8 +8,8 @@
   "display": "standalone",
   "orientation": "any",
   "lang": "zh-TW",
-  "background_color": "#f4f4f5",
-  "theme_color": "#1f3d2b",
+  "background_color": "#edf4fc",
+  "theme_color": "#516d98",
   "categories": ["games", "education", "sports"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

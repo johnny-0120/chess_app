@@ -1,12 +1,12 @@
 // 離線快取：程式本體 network-first（拿得到新版就用新版），引擎與圖片 cache-first
-const VERSION = 'v3-2026-11-30';
+const VERSION = 'v4-2026-11-30';
 const SHELL = `shell-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 
 const SHELL_FILES = [
   './', 'index.html', 'app.js', 'manifest.webmanifest',
-  'js/analyzer.js', 'js/importers.js', 'js/vendor/chess.esm.js',
-  'js/jquery.min.js', 'js/chessboard-1.0.0.min.js', 'css/chessboard-1.0.0.min.css',
+  'css/app.css', 'js/analyzer.js', 'js/importers.js', 'js/vendor/chess.esm.js',
+  'js/board.js', 'js/pieces.js', 'js/mascot.js',
   'icons/icon-192.png',
   'sounds/move-self.mp3', 'sounds/check.mp3',
 ];

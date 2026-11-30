@@ -51,18 +51,29 @@ export function acplToElo(acpl) {
   return Math.round(Math.max(800, Math.min(3000, 1800 - (acpl - 70) * 10)));
 }
 
+// 白方勝率（0~1）。和 Lichess 相同的換算曲線；殺棋直接視為 0 / 1
 export function scoreToWinRate(cp) {
-  cp = Math.max(Math.min(cp, 2000), -2000);
-  return 1 / (1 + Math.pow(10, -cp / 400));
+  if (cp >= MATE_SCORE - 1000) return 1;
+  if (cp <= -MATE_SCORE + 1000) return 0;
+  cp = Math.max(Math.min(cp, 1500), -1500);
+  return 1 / (1 + Math.exp(-0.00368208 * cp));
 }
 
-export function moveQuality(loss) {
-  if (loss <= 10) return "Best Move";
-  if (loss <= 30) return "Excellent";
-  if (loss <= 70) return "Good";
-  if (loss <= 149) return "Inaccuracy";
-  if (loss <= 299) return "Mistake";
+// 依「走這步之後，自己勝率掉了多少」分級（跟 chess.com 的 expected points 同概念）。
+// 用勝率而不是 centipawn：大優時少贏 2 兵不算失誤、大劣時亂走也不會一直被標大漏著。
+export function moveQuality(drop) {
+  if (drop <= 0.01) return "Best Move";
+  if (drop <= 0.025) return "Excellent";
+  if (drop <= 0.05) return "Good";
+  if (drop <= 0.10) return "Inaccuracy";
+  if (drop <= 0.20) return "Mistake";
   return "Blunder";
+}
+
+// 單步準確度（Lichess 公式，輸入是勝率百分點的掉幅）
+function moveAccuracy(dropPct) {
+  const a = 103.1668 * Math.exp(-0.04354 * Math.max(0, dropPct)) - 3.1669;
+  return Math.max(0, Math.min(100, a));
 }
 
 // ---------------------------------------------------------------
@@ -225,11 +236,11 @@ export async function analyzePgn(pgnText, opts = {}) {
 
   const summary = {};
   for (const p of ['White', 'Black']) {
-    summary[p] = { "Book Move": 0, "Best Move": 0, Excellent: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0, total_loss: 0, move_count: 0, acpl: 0, elo: 0 };
+    summary[p] = { "Book Move": 0, "Best Move": 0, Excellent: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0, total_loss: 0, move_count: 0, acpl: 0, elo: 0, accuracy: 0, acc_sum: 0, acc_n: 0 };
   }
 
-  // 將死分數夾到 ±1500，漏掉殺棋或走進被殺也會算成大漏著
-  const clamp = (s) => Math.max(-1500, Math.min(1500, s));
+  // centipawn 損失只拿來算 ACPL；殺棋分數夾到 ±1000，避免一步就把平均拉爆
+  const clamp = (s) => Math.max(-1000, Math.min(1000, s));
   const fullmove = parseInt(startFen.split(' ')[5] || '1', 10);
   const blackFirst = startFen.split(' ')[1] === 'b';
 
@@ -239,35 +250,38 @@ export async function analyzePgn(pgnText, opts = {}) {
     const before = evals[i];
     const after = evals[i + 1];
     let quality;
-    let bestSan = mv.san, bestFrom = mv.from, bestTo = mv.to;
+    let bestSan = null, bestFrom = null, bestTo = null;
+    // 走這步的人視角的勝率
+    const pov = (score) => (isWhite ? scoreToWinRate(score) : 1 - scoreToWinRate(score));
+    const winBefore = pov(before.score);
+    const winAfter = pov(after.score);
+    let drop = Math.max(0, winBefore - winAfter);
+
+    if (before.best) {
+      bestSan = uciToSan(fens[i], before.best);
+      bestFrom = before.best.slice(0, 2);
+      bestTo = before.best.slice(2, 4);
+    }
+    const playedBest = !!before.best && before.best.slice(0, 4) === mv.from + mv.to &&
+      (before.best.length < 5 || before.best[4] === (mv.promotion || ''));
 
     if (i < bookPly) {
       quality = 'Book Move';
       summary[player]['Book Move'] += 1;
     } else {
-      if (before.best) {
-        bestSan = uciToSan(fens[i], before.best);
-        bestFrom = before.best.slice(0, 2);
-        bestTo = before.best.slice(2, 4);
-      }
-      const playedBest = before.best && before.best.slice(0, 4) === mv.from + mv.to;
-      // 對手下一手若正是引擎最佳著，用那之後的評分（等於多看一層，修正淺層誤判）
-      let afterScore = after.score;
-      const reply = history[i + 1];
-      if (reply && after.best && after.best.slice(0, 4) === reply.from + reply.to) {
-        const deeper = evals[i + 2].score;
-        afterScore = isWhite ? Math.max(afterScore, deeper) : Math.min(afterScore, deeper);
-      }
-      let loss = isWhite ? clamp(before.score) - clamp(afterScore) : clamp(afterScore) - clamp(before.score);
-      loss = playedBest ? 0 : Math.max(0, loss);
-      // 走完仍大幅領先（≥ +5 兵或已有殺棋）就不算失誤，避免「殺棋 vs 大優」被誤判成大漏著
-      const moverAfter = isWhite ? afterScore : -afterScore;
-      if (moverAfter >= 500) loss = Math.min(loss, 30);
-      quality = moveQuality(loss);
+      if (playedBest) drop = 0;
+      quality = moveQuality(drop);
+      // 原本沒有被強制將死，走完卻變成會被將死 → 一律算大漏著
+      const moverMatedAfter = isWhite ? after.score <= -MATE_SCORE + 1000 : after.score >= MATE_SCORE - 1000;
+      const moverMatedBefore = isWhite ? before.score <= -MATE_SCORE + 1000 : before.score >= MATE_SCORE - 1000;
+      if (!playedBest && moverMatedAfter && !moverMatedBefore) quality = 'Blunder';
+      const cpLoss = playedBest ? 0 : Math.max(0, isWhite ? clamp(before.score) - clamp(after.score) : clamp(after.score) - clamp(before.score));
       summary[player].move_count += 1;
-      summary[player].total_loss += loss;
+      summary[player].total_loss += cpLoss;
       summary[player][quality] += 1;
     }
+    summary[player].acc_sum += moveAccuracy(i < bookPly ? 0 : drop * 100);
+    summary[player].acc_n += 1;
 
     const wr = scoreToWinRate(after.score);
     return {
@@ -275,23 +289,35 @@ export async function analyzePgn(pgnText, opts = {}) {
       color: player,
       move: mv.san,
       fen: mv.after,
+      fen_before: fens[i],
       score_cp: after.score,
+      score_before: before.score,
       win_rate_white: Math.round(wr * 1000) / 10,
       win_rate_black: Math.round((1 - wr) * 1000) / 10,
+      win_drop: Math.round(drop * 1000) / 10,
       move_quality: quality,
+      played_best: playedBest,
       best_move: bestSan,
+      best_move_uci: before.best,
       best_move_from: bestFrom,
       best_move_to: bestTo,
       actual_move_from: mv.from,
       actual_move_to: mv.to,
+      piece: mv.piece,
+      captured: mv.captured || null,
       is_check: mv.san.includes('+') || mv.san.includes('#'),
+      is_mate: mv.san.includes('#'),
+      is_capture: !!mv.captured,
+      is_castle: mv.san.startsWith('O-O'),
     };
   });
 
   for (const p of ['White', 'Black']) {
     const s = summary[p];
     if (s.move_count > 0) s.acpl = Math.round(s.total_loss / s.move_count);
+    s.accuracy = s.acc_n ? Math.round(s.acc_sum / s.acc_n * 10) / 10 : 0;
     s.elo = acplToElo(s.acpl);
+    delete s.acc_sum; delete s.acc_n;
   }
 
   return { status: 'success', analysis, summary, opening_name: openingName, start_fen: startFen, headers };
