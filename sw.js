@@ -1,12 +1,12 @@
 // 離線快取：程式本體 network-first（拿得到新版就用新版），引擎與圖片 cache-first
-const VERSION = 'v5-2026-12-01';
+const VERSION = 'v7-2026-12-01';
 const SHELL = `shell-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 
 const SHELL_FILES = [
   './', 'index.html', 'app.js', 'manifest.webmanifest',
   'css/app.css', 'js/analyzer.js', 'js/importers.js', 'js/vendor/chess.esm.js',
-  'js/board.js', 'js/pieces.js', 'js/mascot.js',
+  'js/board.js', 'js/pieces.js', 'js/mascot.js', 'js/account.js',
   'icons/icon-192.png',
   'sounds/move-self.mp3', 'sounds/check.mp3',
 ];
@@ -28,6 +28,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Chess.com / Lichess API 不快取
+  if (url.pathname.startsWith('/api/')) return;     // 雲端紀錄不快取
 
   const isAsset = /\/(engine|img)\//.test(url.pathname);
   if (isAsset) {

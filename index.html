@@ -32,6 +32,7 @@
         <span><b>西洋棋復盤</b><small>和兵兵一起看懂每一步</small></span>
     </a>
     <span class="spacer"></span>
+    <div id="account"></div>
     <button id="install-button" class="icon-btn" type="button" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
         安裝
@@ -78,6 +79,7 @@
                 <button type="button" data-src="chesscom" class="active">Chess.com</button>
                 <button type="button" data-src="lichess">Lichess</button>
                 <button type="button" data-src="pgn">PGN</button>
+                <button type="button" data-src="mine">我的紀錄</button>
             </div>
             <div class="src-panel active" id="src-chesscom">
                 <form class="field" id="chesscom-form">
@@ -101,6 +103,9 @@
                 </label>
                 <textarea id="pgn-text" placeholder="或貼上 PGN／Lichess 對局網址&#10;&#10;Chess.com：對局頁 → 分享 → PGN → 複製"></textarea>
                 <button class="btn btn-primary btn-big" id="analyze-pgn" type="button">開始分析</button>
+            </div>
+            <div class="src-panel" id="src-mine">
+                <div class="game-list" id="mine-list"></div>
             </div>
             <div id="status" aria-live="polite"></div>
         </div>
@@ -155,7 +160,7 @@
 
 <footer class="bottom">
     分析引擎 <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a>（GPLv3，<a href="engine/COPYING-stockfish.txt">授權</a>）．
-    對局資料來自 Chess.com 與 Lichess 公開 API，本站與兩者無關．棋局只在你的裝置上分析
+    對局資料來自 Chess.com 與 Lichess 公開 API，本站與兩者無關．棋局只在你的裝置上分析．<a href="privacy.html">隱私權政策</a>
 </footer>
 
 <audio id="move-sound" src="sounds/move-self.mp3" preload="auto"></audio>

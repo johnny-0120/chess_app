@@ -466,3 +466,16 @@ footer.bottom a { color: var(--faint); }
 .cb-sq.hl-cap::after { background: radial-gradient(circle, transparent 0 62%, rgba(0,0,0,.22) 63%); }
 .trial-line { font-size: .86rem; color: var(--muted); margin: 6px 0 0; line-height: 1.6; word-break: break-word; }
 .trial-line b { color: var(--text, inherit); }
+
+/* Google 帳號 */
+#account { position: relative; display: flex; align-items: center; min-height: 36px; }
+.acct-btn { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--border); padding: 0; overflow: hidden; background: var(--surface-soft); cursor: pointer; display: grid; place-items: center; font-weight: 800; }
+.acct-btn img { width: 100%; height: 100%; object-fit: cover; }
+.acct-menu { position: absolute; right: 0; top: 42px; z-index: 30; min-width: 200px; padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.18); display: flex; flex-direction: column; gap: 8px; }
+.acct-menu[hidden] { display: none; }
+.acct-menu .who { display: flex; flex-direction: column; gap: 2px; font-size: .9rem; }
+.acct-menu .who small { color: var(--muted); word-break: break-all; }
+.mine-note { color: var(--muted); font-size: .9rem; line-height: 1.6; margin: 4px 0 12px; }
+.game-item .del { flex: none; font-size: .78rem; color: var(--muted); padding: 4px 6px; border-radius: 8px; }
+.game-item .del:hover { color: var(--loss); background: var(--surface-soft); }
+.res:not(.win):not(.loss):not(.draw) { background: var(--muted); }

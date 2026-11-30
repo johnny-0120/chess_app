@@ -1,6 +1,7 @@
 // 西洋棋復盤 — 前端
 import { analyzePgn, cancelAnalysis, splitPgn, warmUpEngine, evalPosition, scoreToWinRate } from './js/analyzer.js';
 import { Chess } from './js/vendor/chess.esm.js';
+import { initAccount, onAccountChange, renderSignInButton, signOut, user, api } from './js/account.js';
 import { fetchChessComGames, fetchLichessGames, parseGameUrl, fetchLichessGamePgn, looksLikePgn } from './js/importers.js';
 import { Board, START_FEN, material } from './js/board.js';
 import { PIECE_SETS, BOARD_THEMES, pieceSrc } from './js/pieces.js';
@@ -103,6 +104,7 @@ function init() {
   $('#view-import').addEventListener('click', (e) => {
     const item = e.target.closest('.game-item');
     if (!item || !item._game) return;
+    if (e.target.closest('.del')) { deleteMine(item); return; }
     $$('.game-item').forEach((n) => n.classList.remove('current'));
     item.classList.add('current');
     $('#pgn-text').value = item._game.pgn;
@@ -175,6 +177,7 @@ function init() {
 
   setupSettings();
   setupPwa();
+  setupAccount();
   handleIncoming();
 }
 
@@ -194,10 +197,11 @@ function showView(v) {
 }
 
 function switchSrc(src) {
-  if (!['chesscom', 'lichess', 'pgn'].includes(src)) src = 'chesscom';
+  if (!['chesscom', 'lichess', 'pgn', 'mine'].includes(src)) src = 'chesscom';
   $$('.src-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.src === src));
   $$('.src-panel').forEach((p) => p.classList.toggle('active', p.id === 'src-' + src));
   store('tab', src);
+  if (src === 'mine') loadMine();
 }
 
 function setStatus(msg, isError) {
@@ -345,6 +349,7 @@ async function runAnalysis(pgn, meta) {
     drawGraphs();
     enableTabs(true, true);
     go(-1, true);
+    saveGame(pgn, data);
   } catch (err) {
     console.error(err);
     analysisFailed(String(err && err.message || err));
@@ -940,3 +945,95 @@ window.addEventListener('resize', () => {
   if (window.innerWidth > 960) $('#nav').hidden = !$('#view-review').classList.contains('active');
   else $('#nav').hidden = false;
 });
+
+// ---------------------------------------------------------------
+// Google 登入 + 雲端對局紀錄
+// ---------------------------------------------------------------
+function setupAccount() {
+  const box = $('#account');
+  onAccountChange((u) => {
+    if (u) {
+      box.innerHTML = `<button type="button" class="acct-btn" id="acct-btn" aria-label="帳號" title="${esc(u.name)}">` +
+        (u.picture ? `<img src="${esc(u.picture)}" alt="" referrerpolicy="no-referrer">` : `<span>${esc((u.name || '?')[0])}</span>`) + `</button>` +
+        `<div class="acct-menu" id="acct-menu" hidden><div class="who"><b>${esc(u.name)}</b><small>${esc(u.email || '')}</small></div>` +
+        `<button type="button" class="btn btn-sm" id="acct-mine">我的紀錄</button><button type="button" class="btn btn-sm" id="acct-out">登出</button></div>`;
+    } else {
+      box.innerHTML = '<div id="gsi-btn"></div>';
+      renderSignInButton($('#gsi-btn'), { size: 'medium', type: window.innerWidth < 640 ? 'icon' : 'standard' });
+    }
+    if ($('#src-mine').classList.contains('active')) loadMine();
+  });
+  box.addEventListener('click', (e) => {
+    const menu = $('#acct-menu');
+    if (e.target.closest('#acct-btn') && menu) { menu.hidden = !menu.hidden; return; }
+    if (e.target.closest('#acct-out')) { signOut(); return; }
+    if (e.target.closest('#acct-mine')) { menu.hidden = true; showView('import'); switchSrc('mine'); }
+  });
+  document.addEventListener('click', (e) => {
+    const menu = $('#acct-menu');
+    if (menu && !menu.hidden && !e.target.closest('#account')) menu.hidden = true;
+  });
+  initAccount();
+}
+
+async function saveGame(pgn, data) {
+  const u = user();
+  if (!u) return;
+  const h = data.headers || {};
+  const m = state.meta || {};
+  const meta = {
+    white: m.white || h.White, black: m.black || h.Black,
+    whiteElo: m.whiteElo || h.WhiteElo, blackElo: m.blackElo || h.BlackElo,
+    result: m.result, resultText: m.resultText || h.Result, myColor: m.myColor, speed: m.speed,
+    date: m.date instanceof Date ? m.date.toISOString() : (h.UTCDate || h.Date || ''),
+  };
+  const s = data.summary || {};
+  try {
+    await api('/api/games', {
+      method: 'POST',
+      body: JSON.stringify({ pgn, meta, accuracy: { w: s.White && s.White.accuracy, b: s.Black && s.Black.accuracy } }),
+    });
+  } catch (e) { console.warn('對局沒存到雲端：', e.message); }
+}
+
+async function loadMine() {
+  const list = $('#mine-list');
+  const u = user();
+  if (!u) {
+    list.innerHTML = '<p class="mine-note">用 Google 登入後，分析過的對局會自動存在這裡，換手機或電腦登入也看得到。</p><div id="gsi-mine"></div>';
+    renderSignInButton($('#gsi-mine'), { size: 'large' });
+    return;
+  }
+  list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+  try {
+    const { games } = await api('/api/games');
+    list.innerHTML = '';
+    if (!games.length) { list.innerHTML = '<p class="mine-note">還沒有紀錄。分析一盤棋，就會自動存到這裡。</p>'; return; }
+    for (const g of games) {
+      const d = new Date(g.date && !isNaN(Date.parse(g.date.replace(/\./g, '-'))) ? g.date.replace(/\./g, '-') : g.savedAt);
+      const res = ['win', 'loss', 'draw'].includes(g.result) ? g.result : '';
+      const acc = g.accuracy ? (g.myColor === 'black' ? g.accuracy.b : g.myColor === 'white' ? g.accuracy.w : null) : null;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'game-item';
+      btn.innerHTML =
+        `<span class="res ${res}">${res === 'win' ? '勝' : res === 'draw' ? '和' : res === 'loss' ? '負' : '棋'}</span>` +
+        `<div class="gi"><div class="pl">${esc(g.white || '白方')}${g.whiteElo ? ` <span class="elo">${esc(g.whiteElo)}</span>` : ''} vs ${esc(g.black || '黑方')}${g.blackElo ? ` <span class="elo">${esc(g.blackElo)}</span>` : ''}</div>` +
+        `<div class="meta">${d.getMonth() + 1}/${d.getDate()}${g.resultText ? '．' + esc(g.resultText) : ''}${acc ? `．準確度 ${Number(acc).toFixed(1)}%` : ''}</div></div>` +
+        `<span class="del" role="button" tabindex="0" aria-label="刪除這筆紀錄" title="刪除">刪除</span>`;
+      btn._game = { ...g, pgn: g.pgn, date: d };
+      btn._id = g.id;
+      list.appendChild(btn);
+    }
+  } catch (e) {
+    list.innerHTML = `<p class="mine-note">${esc(e.message)}</p>`;
+  }
+}
+
+async function deleteMine(item) {
+  if (!confirm('刪除這筆紀錄？')) return;
+  try {
+    await api('/api/games/' + encodeURIComponent(item._id), { method: 'DELETE' });
+    item.remove();
+  } catch (e) { alert(e.message); }
+}

@@ -1,8 +1,17 @@
 {
   "name": "chess-review",
   "compatibility_date": "2026-11-01",
+  "main": "worker.js",
   "assets": {
     "directory": ".",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "kv_namespaces": [
+    { "binding": "GAMES", "id": "5466b6579aa74bcca490fc2bc1526a7e" }
+  ],
+  "vars": {
+    "GOOGLE_CLIENT_ID": "23465499742-u4krekjc6flh82ufecl8c718tp09pgp8.apps.googleusercontent.com"
   }
 }
