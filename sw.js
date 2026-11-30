@@ -1,5 +1,5 @@
 // 離線快取：程式本體 network-first（拿得到新版就用新版），引擎與圖片 cache-first
-const VERSION = 'v4-2026-11-30';
+const VERSION = 'v5-2026-12-01';
 const SHELL = `shell-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 

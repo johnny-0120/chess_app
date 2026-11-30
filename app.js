@@ -1,5 +1,6 @@
 // 西洋棋復盤 — 前端
-import { analyzePgn, cancelAnalysis, splitPgn, warmUpEngine } from './js/analyzer.js';
+import { analyzePgn, cancelAnalysis, splitPgn, warmUpEngine, evalPosition, scoreToWinRate } from './js/analyzer.js';
+import { Chess } from './js/vendor/chess.esm.js';
 import { fetchChessComGames, fetchLichessGames, parseGameUrl, fetchLichessGamePgn, looksLikePgn } from './js/importers.js';
 import { Board, START_FEN, material } from './js/board.js';
 import { PIECE_SETS, BOARD_THEMES, pieceSrc } from './js/pieces.js';
@@ -21,7 +22,8 @@ const settings = {
   depth: store('depth') || '14',
   sound: store('sound') !== '0',
   coords: store('coords') !== '0',
-  autoBest: store('autoBest') === '1',
+  autoBest: store('autoBest') !== '0',
+  trialAuto: store('trialAuto') !== '0',
 };
 if (!BOARD_THEMES.some((t) => t.id === settings.boardTheme)) settings.boardTheme = 'mist';
 if (!PIECE_SETS.some((p) => p.id === settings.pieceSet)) settings.pieceSet = 'round';
@@ -34,6 +36,7 @@ const state = {
   startFen: START_FEN,
   idx: -1,
   showBest: false,
+  trial: null,       // 試走模式
   analyzing: false,
   opening: null,
 };
@@ -143,6 +146,14 @@ function init() {
   $('#coach-bubble').addEventListener('click', (e) => {
     if (e.target.closest('#show-best')) toggleBest();
     if (e.target.closest('#go-next')) go(state.idx + 1);
+    if (e.target.closest('#try-best')) startTrial();
+    if (e.target.closest('#trial-undo')) trialUndo();
+    if (e.target.closest('#trial-hint')) { state.trial.hint = !state.trial.hint; renderTrial(); }
+    if (e.target.closest('#trial-auto')) {
+      settings.trialAuto = !settings.trialAuto; store('trialAuto', settings.trialAuto ? '1' : '0');
+      state.trial.auto = settings.trialAuto; afterTrialMove();
+    }
+    if (e.target.closest('#trial-exit')) exitTrial();
   });
   document.addEventListener('click', (e) => {
     const g = e.target.closest('.eval-graph');
@@ -156,7 +167,7 @@ function init() {
   let tx = null, ty = null;
   board.el.addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
   board.el.addEventListener('touchend', (e) => {
-    if (tx == null || !state.data.length) return;
+    if (tx == null || !state.data.length || state.trial) { tx = null; return; }
     const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) go(state.idx + (dx < 0 ? 1 : -1));
     tx = null;
@@ -470,6 +481,7 @@ function scrollToSel(instant) {
 // ---------------------------------------------------------------
 function go(i, force) {
   if (!state.data.length) return;
+  if (state.trial) { state.trial = null; board.setMovable(null); force = true; }
   i = Math.max(-1, Math.min(state.data.length - 1, i));
   if (i === state.idx && !force) return;
   const forward = i === state.idx + 1;
@@ -527,6 +539,149 @@ function toggleBest() {
   renderPosition(false);
 }
 
+// ---------------------------------------------------------------
+// 試走：從更好的走法接著下，看會怎麼發展
+// ---------------------------------------------------------------
+function uciMove(game, uci) {
+  try { return game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); } catch (e) { return null; }
+}
+
+function startTrial() {
+  const m = state.data[state.idx];
+  if (!m || !m.best_move_uci) return;
+  const game = new Chess(m.fen_before);
+  const mv = uciMove(game, m.best_move_uci);
+  if (!mv) return;
+  state.trial = {
+    game, startFen: m.fen_before, me: m.color === 'White' ? 'w' : 'b',
+    auto: settings.trialAuto, last: mv, score: null, best: null, hint: false, thinking: false, token: 0,
+  };
+  state.showBest = false;
+  board.clearManual();
+  board.setBadge(null);
+  board.setArrows([]);
+  board.setPosition(game.fen(), true);
+  if (settings.sound) playSound('move-sound');
+  afterTrialMove();
+}
+
+function exitTrial() {
+  state.trial = null;
+  board.setMovable(null);
+  state.showBest = !!(state.data[state.idx] && state.data[state.idx].best_move_uci && settings.autoBest);
+  renderPosition(false);
+}
+
+function trialMover(t) {
+  return {
+    targets: (sq) => {
+      if (t.thinking || t.game.isGameOver()) return [];
+      if (t.auto && t.game.turn() !== t.me) return [];
+      const p = t.game.get(sq);
+      if (!p || p.color !== t.game.turn()) return [];
+      return t.game.moves({ square: sq, verbose: true }).map((x) => x.to);
+    },
+    move: (from, to) => {
+      let mv;
+      try { mv = t.game.move({ from, to, promotion: 'q' }); } catch (e) { return; }
+      t.last = mv; t.hint = false;
+      board.setPosition(t.game.fen(), true);
+      if (settings.sound) playSound(t.game.inCheck() ? 'check-sound' : 'move-sound');
+      afterTrialMove();
+    },
+  };
+}
+
+async function afterTrialMove() {
+  const t = state.trial;
+  if (!t) return;
+  const tok = ++t.token;
+  t.thinking = true;
+  renderTrial();
+  const ev = await evalPosition(t.game.fen(), Math.min(parseInt(settings.depth, 10) || 12, 14));
+  if (state.trial !== t || tok !== t.token) return;
+  t.score = ev.score; t.best = ev.best; t.thinking = false;
+  if (t.auto && !t.game.isGameOver() && t.game.turn() !== t.me && ev.best) {
+    const r = uciMove(t.game, ev.best);
+    if (r) {
+      t.last = r;
+      board.setPosition(t.game.fen(), true);
+      if (settings.sound) playSound(t.game.inCheck() ? 'check-sound' : 'move-sound');
+      return afterTrialMove();
+    }
+  }
+  renderTrial();
+}
+
+function trialUndo() {
+  const t = state.trial;
+  if (!t) return;
+  const h = t.game.history().length;
+  if (h <= 1) return;
+  t.game.undo();
+  // 電腦幫對手下時，退到輪到自己
+  if (t.auto && t.game.turn() !== t.me && t.game.history().length > 1) t.game.undo();
+  const hist = t.game.history({ verbose: true });
+  t.last = hist[hist.length - 1];
+  t.hint = false;
+  board.setPosition(t.game.fen(), true);
+  afterTrialMove();
+}
+
+function renderTrial() {
+  const t = state.trial;
+  if (!t) return;
+  const g = t.game;
+  const hl = t.last ? [{ sq: t.last.from, cls: 'hl-move' }, { sq: t.last.to, cls: 'hl-move' }] : [];
+  if (g.inCheck()) {
+    const k = kingSquare(g.fen(), g.turn());
+    if (k) hl.push({ sq: k, cls: 'hl-check' });
+  }
+  board.setHighlights(hl);
+  board.setArrows(t.hint && t.best ? [{ from: t.best.slice(0, 2), to: t.best.slice(2, 4), color: 'best' }] : []);
+  board.setMovable(trialMover(t));
+  if (t.score !== null) setEval(scoreToWinRate(t.score) * 100, t.score);
+  renderTrialCoach();
+}
+
+function trialLine(t) {
+  const parts = t.startFen.split(' ');
+  let n = parseInt(parts[5], 10) || 1;
+  let white = parts[1] === 'w';
+  const out = [];
+  t.game.history().forEach((san, k) => {
+    if (white) out.push(`${n}.`);
+    else if (k === 0) out.push(`${n}…`);
+    out.push(k === 0 ? `<b>${esc(san)}</b>` : esc(san));
+    if (!white) n++;
+    white = !white;
+  });
+  return out.join(' ');
+}
+
+function renderTrialCoach() {
+  const t = state.trial;
+  const g = t.game;
+  const meName = t.me === 'w' ? '白' : '黑';
+  let text, mood = 'think';
+  if (g.isCheckmate()) { text = `將死！${g.turn() === 'w' ? '黑' : '白'}方獲勝。`; mood = g.turn() === t.me ? 'sad' : 'great'; }
+  else if (g.isGameOver()) { text = '和棋。'; mood = 'happy'; }
+  else if (t.thinking) text = t.auto && g.turn() !== t.me ? '對手在想…' : '兵兵在算這個局面…';
+  else if (!t.auto) text = `換${g.turn() === 'w' ? '白' : '黑'}方。拖曳或點棋子，兩邊都由你下。`;
+  else { text = `換你（${meName}方）。拖曳或點棋子走下一步，電腦會幫對手回應。`; mood = 'happy'; }
+  $('#coach-mascot').innerHTML = mascotSVG(mood);
+  const canUndo = g.history().length > 1 && !t.thinking;
+  $('#coach-bubble').innerHTML =
+    `<div class="bh"><span class="qtext q-best">試走</span><span style="font-weight:600;color:var(--muted)">照更好的走法下下去</span>` +
+    `<span class="ev">${t.score === null ? '…' : formatEval(t.score)}</span></div>` +
+    `<p>${text}</p><p class="trial-line">${trialLine(t)}</p>` +
+    `<div class="acts">` +
+    `<button type="button" class="btn btn-sm" id="trial-undo"${canUndo ? '' : ' disabled'}>↶ 退一步</button>` +
+    `<button type="button" class="btn btn-sm${t.hint ? ' on' : ''}" id="trial-hint"${t.best && !t.thinking ? '' : ' disabled'}>提示</button>` +
+    `<button type="button" class="btn btn-sm${t.auto ? ' on' : ''}" id="trial-auto">電腦下對手</button>` +
+    `<button type="button" class="btn btn-sm" id="trial-exit">回到對局</button></div>`;
+}
+
 function kingSquare(fen, color) {
   const rows = fen.split(' ')[0].split('/');
   const target = color === 'w' ? 'K' : 'k';
@@ -552,6 +707,7 @@ function playSound(id) {
 // 教練（兵兵）說明
 // ---------------------------------------------------------------
 function renderCoach() {
+  if (state.trial) return renderTrialCoach();
   const i = state.idx;
   const m = state.data[i];
   const bub = $('#coach-bubble');
@@ -590,7 +746,8 @@ function renderCoach() {
   bub.innerHTML =
     `<div class="bh">${qi(q)}<span class="qtext ${info ? info.cls : ''}">${info ? info.label : ''}</span><span style="font-weight:600;color:var(--muted)">${esc(moveName)}</span>` +
     `<span class="ev">${formatEval(m.score_cp)}</span></div><p>${text}</p>` +
-    (canBest ? `<div class="acts"><button type="button" class="btn btn-sm${state.showBest ? ' on' : ''}" id="show-best">${state.showBest ? '回到實際走法' : '看最佳著'}</button></div>` : '');
+    (canBest ? `<div class="acts"><button type="button" class="btn btn-sm${state.showBest ? ' on' : ''}" id="show-best">${state.showBest ? '回到實際走法' : '看最佳著'}</button>` +
+      (state.showBest ? `<button type="button" class="btn btn-sm btn-primary" id="try-best">照這步走下去 ▶</button>` : '') + `</div>` : '');
 }
 
 function formatEval(cp) {

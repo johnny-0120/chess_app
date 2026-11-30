@@ -323,6 +323,19 @@ export async function analyzePgn(pgnText, opts = {}) {
   return { status: 'success', analysis, summary, opening_name: openingName, start_fen: startFen, headers };
 }
 
+// 試走模式用：分析單一局面，回傳 { score: 白方視角 cp, best: uci }
+let evalChain = Promise.resolve();
+export function evalPosition(fen, depth = 12) {
+  if (!engine) engine = new Engine();
+  const job = evalChain.then(() => {
+    const term = terminalScore(fen);
+    if (term !== null) return { score: term, best: null };
+    return engine.analyse(fen, depth, fen.split(' ')[1] === 'w');
+  });
+  evalChain = job.catch(() => {});
+  return job;
+}
+
 export function cancelAnalysis() {
   runId++;
   if (engine) engine.stop();

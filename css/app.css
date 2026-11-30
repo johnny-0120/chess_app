@@ -458,3 +458,11 @@ footer.bottom a { color: var(--faint); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* 試走模式 */
+.cb.movable { touch-action: none; cursor: pointer; }
+.cb-sq.hl-sel::after { background: rgba(95, 163, 70, .55); }
+.cb-sq.hl-dot::after { background: radial-gradient(circle, rgba(0,0,0,.22) 0 16%, transparent 17%); }
+.cb-sq.hl-cap::after { background: radial-gradient(circle, transparent 0 62%, rgba(0,0,0,.22) 63%); }
+.trial-line { font-size: .86rem; color: var(--muted); margin: 6px 0 0; line-height: 1.6; word-break: break-word; }
+.trial-line b { color: var(--text, inherit); }

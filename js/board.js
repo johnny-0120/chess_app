@@ -275,15 +275,52 @@ export class Board {
     return FILES[f] + (rank + 1);
   }
 
+  // 試走模式：mover = { targets(sq) => [sq...], move(from, to) }；null = 關掉
+  setMovable(mover) {
+    this.mover = mover || null;
+    this.el.classList.toggle('movable', !!mover);
+    this.select(null);
+  }
+
+  select(sq) {
+    this.selected = sq;
+    const targets = sq && this.mover ? this.mover.targets(sq) : [];
+    for (const s in this.squares) this.squares[s].classList.remove('hl-sel', 'hl-dot', 'hl-cap');
+    if (!sq) return;
+    if (this.squares[sq]) this.squares[sq].classList.add('hl-sel');
+    for (const t of targets) if (this.squares[t]) this.squares[t].classList.add(this.map[t] ? 'hl-cap' : 'hl-dot');
+  }
+
+  tryMove(from, to) {
+    if (!this.mover || !from || !to || from === to) return false;
+    if (!this.mover.targets(from).includes(to)) return false;
+    this.select(null);
+    this.mover.move(from, to);
+    return true;
+  }
+
   // 右鍵拖曳畫箭頭、右鍵點一下畫圈；左鍵點一下清掉
+  // 試走模式下左鍵點選或拖曳棋子走棋
   bindPointer() {
     let start = null;
+    let dragFrom = null;
     this.el.addEventListener('contextmenu', (e) => e.preventDefault());
     this.el.addEventListener('pointerdown', (e) => {
       if (e.button === 2) { start = this.squareAt(e.clientX, e.clientY); return; }
       if (e.button === 0 && (this.manualArrows.length || this.manualCircles.length)) this.clearManual();
+      if (e.button !== 0 || !this.mover) return;
+      const sq = this.squareAt(e.clientX, e.clientY);
+      if (this.selected && this.tryMove(this.selected, sq)) return;
+      if (sq && this.mover.targets(sq).length) { this.select(sq); dragFrom = sq; }
+      else this.select(null);
     });
     this.el.addEventListener('pointerup', (e) => {
+      if (e.button === 0 && dragFrom) {
+        const end = this.squareAt(e.clientX, e.clientY);
+        if (end !== dragFrom) this.tryMove(dragFrom, end);
+        dragFrom = null;
+        return;
+      }
       if (e.button !== 2 || !start) return;
       const end = this.squareAt(e.clientX, e.clientY);
       if (end) {
