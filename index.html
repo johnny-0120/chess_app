@@ -2,377 +2,444 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>西洋棋復盤工具</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>西洋棋復盤</title>
+    <meta name="description" content="免費的西洋棋復盤工具：匯入 Chess.com 或 Lichess 對局，用 Stockfish 在你的瀏覽器裡逐步分析，標出失誤與最佳走法。">
+    <meta name="theme-color" content="#f6f6f3" id="theme-color-meta">
+    <meta name="color-scheme" content="light dark">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icons/icon-192.png" type="image/png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="西洋棋復盤">
+    <meta property="og:title" content="西洋棋復盤">
+    <meta property="og:description" content="匯入 Chess.com／Lichess 對局，免費用 Stockfish 逐步分析。">
+    <meta property="og:image" content="icons/icon-512.png">
+
     <script>
-        // 深色／淺色：沒選過就跟系統，選過就記住
-        try { var t = localStorage.getItem('colorTheme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+        // 先套主題，避免閃一下白
+        (function () {
+            var t = null;
+            try { t = localStorage.getItem('theme'); } catch (e) {}
+            if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+        })();
     </script>
 
     <link rel="stylesheet" href="css/chessboard-1.0.0.min.css">
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
-
     <style>
-        /* --- 基本設定 & 顏色 --- */
         :root {
-            --bg-color: #f4f4f5;
-            --card-bg: #ffffff;
-            --border-color: #e4e4e7;
-            --text-primary: #18181b;
-            --text-secondary: #52525b;
-            --blue-light: #dbeafe;
-            --red-light: #ffe4e6;
-            --orange-light: #fffbeb;
-            --yellow-light: #fefce8;
-            --green-light: #dcfce7;
-            --blue-border: #bfdbfe;
-            --green-border: #bbf7d0;
-            --yellow-border: #fde047;
-            --orange-border: #fcd34d;
-            --red-border: #fda4af;
-            --accent: #2563eb;
-            --accent-hover: #1d4ed8;
-            --shadow: rgba(0,0,0,0.05);
-            color-scheme: light;
-        }
-        /* 深色模式的顏色 */
-        :root[data-theme="dark"] {
-            --bg-color: #0f1115;
-            --card-bg: #1a1d24;
-            --border-color: #2e333d;
-            --text-primary: #e7e9ee;
-            --text-secondary: #a1a7b3;
-            --blue-light: #1e2c49;
-            --red-light: #3d1d24;
-            --orange-light: #3a2a14;
-            --yellow-light: #353016;
-            --green-light: #173323;
-            --blue-border: #2f4b7c;
-            --green-border: #24543a;
-            --yellow-border: #6b5d1c;
-            --orange-border: #7a5520;
-            --red-border: #7a2f3c;
-            --accent: #3b82f6;
-            --accent-hover: #60a5fa;
-            --shadow: rgba(0,0,0,0.4);
-            color-scheme: dark;
+            --bg: #f6f6f3;
+            --surface: #ffffff;
+            --surface-2: #f1f1ec;
+            --surface-3: #e8e8e2;
+            --border: #e2e2dc;
+            --text: #1c1d1a;
+            --muted: #686a62;
+            --accent: #2f7d4f;
+            --accent-hover: #276a43;
+            --accent-soft: #e3f1e8;
+            --on-accent: #ffffff;
+            --shadow: 0 1px 2px rgba(20, 24, 20, .04), 0 8px 24px rgba(20, 24, 20, .06);
+            --selected: #dceee2;
+            --q-best: #1c9c8e;
+            --q-excellent: #4f9a35;
+            --q-good: #7c8a66;
+            --q-book: #9a7b55;
+            --q-inaccuracy: #c99a06;
+            --q-mistake: #e07a1f;
+            --q-blunder: #d23f3f;
+            --win: #2f8f4e;
+            --loss: #d23f3f;
+            --draw: #8a8c84;
+            --bar-black: #2c2e2b;
+            --bar-white: #fbfbf8;
+            --graph-fill: #2c2e2b;
+            --error: #c23434;
+            --radius: 14px;
         }
         @media (prefers-color-scheme: dark) {
             :root:not([data-theme="light"]) {
-                --bg-color: #0f1115;
-                --card-bg: #1a1d24;
-                --border-color: #2e333d;
-                --text-primary: #e7e9ee;
-                --text-secondary: #a1a7b3;
-                --blue-light: #1e2c49;
-                --red-light: #3d1d24;
-                --orange-light: #3a2a14;
-                --yellow-light: #353016;
-                --green-light: #173323;
-                --blue-border: #2f4b7c;
-                --green-border: #24543a;
-                --yellow-border: #6b5d1c;
-                --orange-border: #7a5520;
-                --red-border: #7a2f3c;
-                --accent: #3b82f6;
-                --accent-hover: #60a5fa;
-                --shadow: rgba(0,0,0,0.4);
-                color-scheme: dark;
+                --bg: #121412;
+                --surface: #1a1d1a;
+                --surface-2: #222622;
+                --surface-3: #2b302b;
+                --border: #2e332e;
+                --text: #ebece6;
+                --muted: #9ea398;
+                --accent: #5bbd80;
+                --accent-hover: #6fcb92;
+                --accent-soft: #1f3528;
+                --on-accent: #0d1a12;
+                --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
+                --selected: #24402f;
+                --q-best: #3cc4b3;
+                --q-excellent: #74c255;
+                --q-good: #a3ae8c;
+                --q-book: #c2a27a;
+                --q-inaccuracy: #e8bb2e;
+                --q-mistake: #f2964a;
+                --q-blunder: #ef6262;
+                --win: #4cbf6e;
+                --loss: #ef6262;
+                --draw: #8f948b;
+                --bar-black: #0b0c0b;
+                --bar-white: #e9eae4;
+                --graph-fill: #e9eae4;
+                --error: #ff7b7b;
             }
         }
-        body, #input-section, #board-card, #sidebar { transition: background-color .25s, color .25s, border-color .25s; }
-        textarea, select, input, button { color: var(--text-primary); }
-        #pgn-text-input, #board-options select { background-color: var(--card-bg); }
-        /* 深色／淺色切換按鈕（放在棋盤選項列） */
-        #theme-toggle {
-            font: inherit; font-size: 0.9em; padding: 4px 12px; border-radius: 999px; cursor: pointer;
-            background-color: var(--card-bg); color: var(--text-primary); border: 1px solid var(--border-color);
-            box-shadow: 0 2px 6px var(--shadow);
+        :root[data-theme="dark"] {
+            --bg: #121412;
+            --surface: #1a1d1a;
+            --surface-2: #222622;
+            --surface-3: #2b302b;
+            --border: #2e332e;
+            --text: #ebece6;
+            --muted: #9ea398;
+            --accent: #5bbd80;
+            --accent-hover: #6fcb92;
+            --accent-soft: #1f3528;
+            --on-accent: #0d1a12;
+            --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
+            --selected: #24402f;
+            --q-best: #3cc4b3;
+            --q-excellent: #74c255;
+            --q-good: #a3ae8c;
+            --q-book: #c2a27a;
+            --q-inaccuracy: #e8bb2e;
+            --q-mistake: #f2964a;
+            --q-blunder: #ef6262;
+            --win: #4cbf6e;
+            --loss: #ef6262;
+            --draw: #8f948b;
+            --bar-black: #0b0c0b;
+            --bar-white: #e9eae4;
+            --graph-fill: #e9eae4;
+            --error: #ff7b7b;
         }
-        #theme-toggle:hover { border-color: var(--accent); }
-        html, body {
-            height: 100%;
-            margin: 0;
-            padding: 0;
-        }
+
+        * { box-sizing: border-box; }
+        html, body { margin: 0; padding: 0; }
         body {
-            font-family: 'Noto Sans TC', sans-serif;
-            background-color: var(--bg-color);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            padding: 20px;
-            color: var(--text-primary);
+            font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
             min-height: 100vh;
-            box-sizing: border-box;
+            padding: 0 20px 20px;
+            -webkit-font-smoothing: antialiased;
+            transition: background-color .2s, color .2s;
         }
-        * {
-             box-sizing: border-box;
-        }
+        button, input, select, textarea { font: inherit; color: inherit; }
+        button { -webkit-tap-highlight-color: transparent; }
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        a { color: var(--accent); }
 
-        /* --- 主要佈局容器 --- */
+        /* --- 頂部 --- */
+        header.top {
+            max-width: 1400px; margin: 0 auto; padding: 14px 0; display: flex; align-items: center; gap: 12px;
+        }
+        .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .brand img { width: 34px; height: 34px; border-radius: 9px; flex: none; }
+        .brand h1 { font-size: 1.15rem; margin: 0; letter-spacing: .02em; white-space: nowrap; }
+        .brand .tag { font-size: .8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        header.top .spacer { flex: 1; }
+        .icon-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            height: 36px; min-width: 36px; padding: 0 10px; border-radius: 10px;
+            border: 1px solid var(--border); background: var(--surface); cursor: pointer;
+            transition: background-color .15s, border-color .15s;
+        }
+        .icon-btn:hover { background: var(--surface-2); }
+        .icon-btn svg { width: 18px; height: 18px; flex: none; }
+        #theme-button .lbl { font-size: .82rem; color: var(--muted); }
+        #theme-button svg { display: none; }
+        :root:not([data-theme]) #theme-button .ic-auto,
+        :root[data-theme="light"] #theme-button .ic-light,
+        :root[data-theme="dark"] #theme-button .ic-dark { display: block; }
+        #install-button { display: none; border-color: var(--accent); color: var(--accent); font-size: .88rem; }
+
         #app-container {
-            display: flex;
-            gap: 20px;
-            width: 100%;
-            max-width: 1400px;
-            height: calc(100vh - 40px);
-            align-items: stretch;
+            display: flex; gap: 18px; width: 100%; max-width: 1400px; margin: 0 auto;
+            height: calc(100vh - 110px); min-height: 640px; align-items: stretch;
         }
+        .card {
+            background: var(--surface); border-radius: var(--radius); padding: 18px;
+            box-shadow: var(--shadow); border: 1px solid var(--border);
+        }
+        .section-title { font-size: .78rem; font-weight: 700; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; }
 
-        /* --- 左側：輸入區 --- */
-        #input-section {
-            flex: 0 0 260px;
-            background-color: var(--card-bg);
-            border-radius: 8px;
-            padding: 20px;
-            box-shadow: 0 4px 6px var(--shadow);
-            border: 1px solid var(--border-color);
-            display: flex;
-            flex-direction: column;
+        /* --- 左側：匯入區 --- */
+        #input-section { flex: 0 0 320px; display: flex; flex-direction: column; min-height: 0; }
+        .tabs { display: flex; gap: 4px; background: var(--surface-2); padding: 4px; border-radius: 11px; margin-bottom: 14px; }
+        .tabs button { flex: 1; border: 0; background: transparent; padding: 8px 4px; border-radius: 8px; cursor: pointer; color: var(--muted); font-size: .9em; transition: background-color .15s, color .15s; }
+        .tabs button:hover { color: var(--text); }
+        .tabs button.active { background: var(--surface); color: var(--text); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+        .tab-panel { display: none; flex-direction: column; min-height: 0; flex: 1; }
+        .tab-panel.active { display: flex; }
+        .row { display: flex; gap: 6px; }
+        input[type=text], textarea, select {
+            background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+            transition: border-color .15s, background-color .15s;
         }
-        #input-section h4 { margin-top: 0; margin-bottom: 10px;}
-        #pgn-text-input { width: 100%; flex-grow: 1; min-height: 150px; margin-top: 10px; border: 1px solid var(--border-color); border-radius: 4px; padding: 8px; margin-bottom: 15px; }
-        #analyze-button { font-size: 1.1em; padding: 12px 16px; width: 100%; background-color: var(--accent); color: white; border: none; border-radius: 6px; cursor: pointer; transition: background-color 0.2s; margin-top: auto; }
-        #analyze-button:hover { background-color: var(--accent-hover); }
+        input[type=text]:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+        .row input[type=text] { flex: 1; min-width: 0; padding: 9px 12px; }
+        .btn { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; white-space: nowrap; }
+        .btn:hover { background: var(--surface-2); }
+        .btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+        .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+        .hint { font-size: .8em; color: var(--muted); line-height: 1.6; margin: 10px 0 4px; }
+        .game-list { flex: 1; overflow-y: auto; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 120px; padding-right: 2px; }
+        .game-list:empty { display: none; }
+        .game-item {
+            display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+            border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+            padding: 9px 10px; cursor: pointer; font-size: .85em; transition: background-color .15s, border-color .15s, transform .1s;
+        }
+        .game-item:hover { background: var(--surface-2); border-color: var(--accent); }
+        .game-item:active { transform: scale(.99); }
+        .game-item.current { border-color: var(--accent); background: var(--accent-soft); }
+        .game-item .gi-body { min-width: 0; flex: 1; }
+        .game-item .players { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .game-item .players .elo { color: var(--muted); font-weight: 400; }
+        .game-item .meta { color: var(--muted); font-size: .9em; margin-top: 2px; }
+        .res { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; color: #fff; font-size: .82em; font-weight: 700; }
+        .res.win { background: var(--win); } .res.loss { background: var(--loss); } .res.draw { background: var(--draw); }
+        .file-drop {
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+            border: 1.5px dashed var(--border); border-radius: 10px; padding: 12px; margin-bottom: 8px;
+            color: var(--muted); font-size: .85em; cursor: pointer; text-align: center; transition: border-color .15s, background-color .15s;
+        }
+        .file-drop:hover, .file-drop.drag { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+        .file-drop input { display: none; }
+        #pgn-text-input { width: 100%; flex: 1; min-height: 140px; padding: 10px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: .8em; line-height: 1.5; }
+        .analyze-row { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+        .analyze-row label { font-size: .85em; color: var(--muted); }
+        .analyze-row select { padding: 6px 8px; }
+        #analyze-button {
+            font-size: 1em; font-weight: 700; padding: 12px 16px; width: 100%;
+            background: var(--accent); color: var(--on-accent); border: none; border-radius: 11px; cursor: pointer;
+            transition: background-color .15s, transform .1s;
+        }
+        #analyze-button:hover { background: var(--accent-hover); }
+        #analyze-button:active { transform: scale(.99); }
+        #analyze-button:disabled { opacity: .65; cursor: default; }
+        #status { font-size: .84em; color: var(--muted); min-height: 1.2em; line-height: 1.5; }
+        #status.error { color: var(--error); }
+        #progress { height: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; display: none; }
+        #progress > div { height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .2s; }
 
         /* --- 中間：棋盤區 --- */
-        #board-section {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-        }
-        #board-card {
-            background-color: var(--card-bg);
-            border-radius: 8px;
-            padding: 20px;
-            box-shadow: 0 4px 6px var(--shadow);
-            border: 1px solid var(--border-color);
-            width: fit-content;
-            height: fit-content;
-        }
-        
-        /* --- 棋盤與箭頭容器 --- */
-        #board-container-wrapper {
-            position: relative;
-            width: 560px;
-            height: 560px;
-        }
-        #myBoard {
-            width: 100%;
-            height: 100%;
-        }
-        /* SVG 箭頭層 (覆蓋在棋盤上) */
-        #arrow-overlay {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            pointer-events: none; /* 讓滑鼠事件穿透 SVG */
-            
-            /* 【修改】z-index: 2 (在棋子之下，但在黃色高亮之上) */
-            z-index: 2; 
-        }
-
-        #board-options {
-             margin-top: 15px;
-             display: flex;
-             justify-content: center;
-             gap: 20px;
-             width: 100%;
-        }
-         #board-options label {
-             color: var(--text-secondary);
-             font-size: 0.9em;
-             margin-right: 5px;
-        }
-         #board-options select {
-             padding: 5px;
-             border-radius: 4px;
-             border: 1px solid var(--border-color);
-        }
+        #board-section { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; min-width: 0; }
+        #board-card { width: fit-content; max-width: 100%; }
+        #game-title { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: .92em; margin-bottom: 12px; min-height: 1.4em; }
+        #game-title .pl { font-weight: 600; }
+        #game-title .elo { color: var(--muted); font-weight: 400; }
+        #game-title .vs { color: var(--muted); font-size: .85em; }
+        #game-title .result { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; font-size: .85em; font-variant-numeric: tabular-nums; }
+        #board-container-wrapper { position: relative; width: 560px; height: 560px; margin: 0 auto; touch-action: manipulation; border-radius: 6px; overflow: hidden; }
+        #myBoard { width: 100%; height: 100%; }
+        #myBoard .board-b72b1 { border: 0; }
+        #arrow-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+        #board-options { margin-top: 14px; display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; align-items: center; }
+        #board-options label { color: var(--muted); font-size: 0.85em; margin-right: 6px; }
+        #board-options select { padding: 5px 8px; font-size: .9em; }
 
         /* --- 右側：分析區 --- */
-        #sidebar {
-            flex: 0 0 380px;
-            background-color: var(--card-bg);
-            border-radius: 8px;
-            padding: 20px;
-            box-shadow: 0 4px 6px var(--shadow);
-            border: 1px solid var(--border-color);
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }
-        #analysis-controls {
-             display: flex;
-             flex-direction: column;
-             flex-grow: 1;
-             min-height: 0;
-        }
+        #sidebar { flex: 0 0 380px; display: flex; flex-direction: column; overflow: hidden; }
+        #analysis-controls { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; }
+        #opening-name-display { text-align: center; color: var(--muted); font-size: .88em; margin-bottom: 12px; line-height: 1.45; word-wrap: break-word; min-height: 1.2em; }
+        #opening-name-display:empty { display: none; }
+        .winrate { margin-bottom: 10px; flex: none; }
+        #opening-name-display, #eval-graph, #move-controls { flex: none; }
+        .winrate-labels { display: flex; justify-content: space-between; align-items: baseline; font-size: .85em; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+        .winrate-labels .side { color: var(--muted); }
+        .winrate-labels .side b { color: var(--text); }
+        #eval-text { font-weight: 700; font-size: 1.05em; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); }
+        #win-rate-bar-container { width: 100%; height: 12px; background: var(--bar-black); border-radius: 999px; overflow: hidden; display: flex; box-shadow: inset 0 0 0 1px var(--border); }
+        #white-bar { width: 50%; height: 100%; background: var(--bar-white); transition: width .35s ease-out; }
+        #eval-graph { width: 100%; height: 64px; display: block; margin: 4px 0 10px; border-radius: 8px; background: var(--surface-2); cursor: pointer; }
+        #eval-graph.empty { display: none; }
+        #move-controls { display: flex; gap: 6px; margin-bottom: 12px; }
+        #move-controls button { flex: 1; height: 38px; padding: 0; }
+        #move-controls button.narrow { flex: 0 0 40px; }
+        #mute-toggle-button .ic-off { display: none; }
+        #mute-toggle-button.muted .ic-on { display: none; }
+        #mute-toggle-button.muted .ic-off { display: block; }
 
-        #opening-name-display {
-            text-align: center;
-            color: var(--text-secondary);
-            margin-bottom: 15px;
-            font-style: italic;
-            line-height: 1.4;
-            word-wrap: break-word;
-        }
-        #win-rate-text { font-size: 1.1em; font-weight: bold; margin-bottom: 8px; text-align: center; color: var(--text-secondary); }
-        #win-rate-bar-container { width: 100%; height: 20px; background-color: #27272a; border-radius: 4px; overflow: hidden; border: 1px solid #555; display: flex; margin-bottom: 10px;}
-        #white-bar { width: 50%; height: 100%; background-color: #f9fafb; transition: width 0.3s ease-out; }
-        #move-controls { display: flex; gap: 8px; margin-bottom: 10px;}
-        #move-controls button { font-size: 0.9em; padding: 8px 10px; flex: 1; border: 1px solid var(--border-color); background-color: var(--card-bg); border-radius: 6px; cursor: pointer; transition: background-color 0.2s; }
-        #move-controls button#mute-toggle-button { flex: 0 0 auto; width: 35px; height: 35px; padding: 5px; }
-        #move-controls button img { width: 20px; height: 20px; display: block; margin: auto; }
-        #move-controls button:hover { background-color: var(--bg-color); }
+        #summary-box { border: 1px solid var(--border); border-radius: 11px; margin-bottom: 10px; overflow: hidden; flex: none; }
+        #summary-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 12px; border: 0; background: var(--surface-2); cursor: pointer; font-weight: 700; font-size: .92em; }
+        #summary-toggle .chev { transition: transform .2s; color: var(--muted); }
+        #summary-box.open #summary-toggle .chev { transform: rotate(180deg); }
+        #analysis-summary-content { padding: 8px 12px; font-size: .82em; max-height: 230px; overflow-y: auto; }
+        .sum-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        .sum-table th, .sum-table td { padding: 3px 2px; text-align: center; }
+        .sum-table .qb { min-width: 22px; height: 20px; }
+        .sum-table th:first-child, .sum-table td:first-child { text-align: left; color: var(--muted); width: 22px; }
+        .sum-table tbody td { font-weight: 700; }
+        .sum-table .zero { color: var(--muted); opacity: .5; font-weight: 400; }
+        .pcards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+        .pcard { background: var(--surface-2); border-radius: 9px; padding: 7px 10px; }
+        .pcard .pname { font-size: .85em; color: var(--muted); }
+        .pcard .pelo { font-size: 1.45em; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        .pcard .pacpl { font-size: .8em; color: var(--muted); }
+        .sum-legend { font-size: .76em; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 
-        #summary-toggle { cursor: pointer; margin-top: 10px; margin-bottom: 5px; border-bottom: 1px solid var(--border-color); padding-bottom: 5px; font-size: 1.1em; }
-        #analysis-summary-content { padding: 10px; border: 1px solid var(--border-color); background-color: var(--bg-color); border-radius: 6px; margin-bottom: 10px; font-size: 0.9em; max-height: 150px; overflow-y: auto;}
-        .summary-player-section { margin-bottom: 5px; }
-        .summary-player-section strong { font-size: 1em; }
-        .summary-player-section ul { list-style-type: none; padding-left: 10px; margin: 3px 0 0 0; font-size: 0.85em; }
+        #analysis-container { border: 1px solid var(--border); width: 100%; flex-grow: 1; overflow-y: auto; border-radius: 11px; min-height: 200px; position: relative; }
+        #analysis-container h3 { margin: 18px 16px 6px; font-size: 1em; }
+        #analysis-container p { padding: 0 16px 14px; margin: 0; color: var(--muted); line-height: 1.7; font-size: .9em; }
+        .empty-state { text-align: center; padding: 26px 18px; color: var(--muted); }
+        .empty-state .big { font-size: 2.4rem; line-height: 1; margin-bottom: 8px; opacity: .8; }
+        .empty-state h3 { color: var(--text); margin: 0 0 6px !important; }
+        .empty-state p { padding: 0 !important; }
+        kbd { font-family: inherit; font-size: .85em; padding: 1px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--surface-2); }
 
-        #analysis-container { border: 1px solid var(--border-color); width: 100%; flex-grow: 1; overflow-y: auto; border-radius: 6px; min-height: 200px; }
-        #analysis-container h3 { margin: 10px; font-size: 1.1em; }
-        #analysis-container p { padding: 10px; color: var(--text-secondary); }
-
-        /* --- 棋步列表樣式 --- */
-        .move-list-container { font-size: 0.85em; }
-        .move-pair { display: flex; border-bottom: 1px solid var(--border-color); cursor: pointer; }
+        .move-list-container { font-size: 0.88em; }
+        .move-pair { display: flex; border-bottom: 1px solid var(--border); }
+        .move-pair:nth-child(even) { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
         .move-pair:last-child { border-bottom: none; }
-        .move-pair:hover { background-color: var(--bg-color); }
-        .move-item-col.selected { background-color: var(--blue-light); }
-        .move-number { flex: 0 0 25px; padding: 6px 4px; text-align: right; color: var(--text-secondary); border-right: 1px solid var(--border-color); }
-        .move-item-col { flex: 1; padding: 6px 8px; position: relative; }
-        .move-item-col:first-of-type { border-right: 1px solid var(--border-color); }
-        .move-san { font-weight: bold; }
-        .move-col-analysis { display: block; margin-top: 3px; font-size: 0.9em; }
-        .analysis-detail, .analysis-detail-good {
-            padding: 3px 5px;
-            border-radius: 4px;
-            margin-top: 3px;
-            font-weight: bold;
-            color: var(--text-primary); /* 改回預設黑色文字 */
+        .move-number { flex: 0 0 38px; padding: 8px 6px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+        .move-item-col { flex: 1; padding: 6px 8px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; cursor: pointer; border-left: 1px solid var(--border); transition: background-color .12s; }
+        .move-item-col:empty { cursor: default; }
+        .move-item-col:not(:empty):hover { background: var(--surface-2); }
+        .move-item-col.selected { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
+        .move-san { font-weight: 700; }
+        .qb {
+            display: inline-flex; align-items: center; justify-content: center; flex: none;
+            min-width: 20px; height: 20px; padding: 0 4px; border-radius: 6px;
+            font-size: .72em; font-weight: 800; color: #fff; background: var(--qc, var(--q-good)); letter-spacing: -.02em;
         }
-        
-        /* 2. 為新的 class 添加背景顏色 */
+        .q-best { --qc: var(--q-best); } .q-excellent { --qc: var(--q-excellent); } .q-good { --qc: var(--q-good); }
+        .q-book { --qc: var(--q-book); } .q-inaccuracy { --qc: var(--q-inaccuracy); } .q-mistake { --qc: var(--q-mistake); } .q-blunder { --qc: var(--q-blunder); }
+        .q-label { font-size: .8em; color: var(--muted); }
+        .move-item-col.inaccuracy .q-label, .move-item-col.mistake .q-label, .move-item-col.blunder .q-label { color: var(--text); }
+        .best-alt { flex-basis: 100%; font-size: .8em; color: var(--muted); }
+        .best-alt b { color: var(--q-best); }
 
-        /* 最佳 (Best Move) - 淺藍色背景 */
-        .analysis-detail-good.quality-best {
-            background-color: var(--blue-light);
-            border: 1px solid var(--blue-border);
-        }
-
-        /* 太棒了 (Excellent) - 淺綠色背景 */
-        .analysis-detail-good.quality-excellent {
-            background-color: var(--green-light);
-            border: 1px solid var(--green-border);
-        }
-
-        /* 很棒 (Good) & 開局 (Book) - 淺灰色背景 */
-        .analysis-detail-good.quality-good {
-            background-color: var(--bg-color);
-            border: 1px solid var(--border-color);
-            font-weight: normal; /* "Good" 和 "Book" 不需要粗體 */
-        }
-        .move-item-col.inaccuracy .analysis-detail { background-color: var(--yellow-light); border: 1px solid var(--yellow-border); }
-        .move-item-col.mistake .analysis-detail { background-color: var(--orange-light); border: 1px solid var(--orange-border); }
-        .move-item-col.blunder .analysis-detail { background-color: var(--red-light); border: 1px solid var(--red-border); }
-
-/* --- 棋盤格子樣式 --- */
-        /* 使用 [class*="..."] 選擇器來匹配 chessboard.js 的動態 class 名稱
-           並使用 !important 來確保最高優先級。
-        */
+        /* --- 棋盤格子主題 --- */
         div#myBoard.board-theme-wood div[class*="black-"] { background-color: #b58863 !important; color: #f0d9b5 !important; }
         div#myBoard.board-theme-wood div[class*="white-"] { background-color: #f0d9b5 !important; color: #b58863 !important; }
-        
         div#myBoard.board-theme-green div[class*="black-"] { background-color: #769656 !important; color: #eeeed2 !important; }
         div#myBoard.board-theme-green div[class*="white-"] { background-color: #eeeed2 !important; color: #769656 !important; }
-        
         div#myBoard.board-theme-blue div[class*="black-"] { background-color: #8ca2ad !important; color: #dee3e6 !important; }
         div#myBoard.board-theme-blue div[class*="white-"] { background-color: #dee3e6 !important; color: #8ca2ad !important; }
-        
         div#myBoard.board-theme-grey div[class*="black-"] { background-color: #ababab !important; color: #f0f0f0 !important; }
         div#myBoard.board-theme-grey div[class*="white-"] { background-color: #f0f0f0 !important; color: #ababab !important; }
+        .highlight-last-move { position: relative; isolation: isolate; }
+        .highlight-last-move::before { content: ""; position: absolute; inset: 0; background-color: rgba(255, 220, 40, 0.55); z-index: -1; }
 
+        footer.bottom { max-width: 1400px; margin: 16px auto 0; font-size: .78em; color: var(--muted); text-align: center; line-height: 1.7; }
+        footer.bottom a { color: var(--muted); }
 
-        /* --- 高亮樣式 --- */
-        /*
-         * 【最終解決方案 - v6】
-         * 解決「棋子被蓋住」的 CSS 堆疊問題
-        */
-        
-        /* 1. 讓格子成為定位基準，並建立一個新的「堆疊上下文」
-         * 'isolation: isolate' 是關鍵。
-         * 它讓這個 div 成為一個獨立的圖層世界。
-        */
-        /* 深色模式下把靜音圖示反白 */
-        :root[data-theme="dark"] #mute-icon { filter: invert(1); }
-        @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #mute-icon { filter: invert(1); } }
-
-        .highlight-last-move {
-            position: relative; 
-            isolation: isolate; /* 建立新的堆疊上下文 */
+        /* --- 平板 / 手機 --- */
+        @media (max-width: 1180px) {
+            #app-container { flex-wrap: wrap; height: auto; min-height: 0; }
+            #board-section { flex: 1 1 100%; order: 1; }
+            #input-section { flex: 1 1 300px; order: 2; max-height: 600px; }
+            #sidebar { flex: 1 1 360px; order: 3; max-height: 700px; }
         }
-        
-        /* 2. 創建螢光筆圖層 */
-        .highlight-last-move::before {
-            content: "";
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            
-            background-color: rgba(255, 235, 59, 0.7); 
-            
-            /* * 將 z-index 設為 -1。
-             * 因為 'isolation: isolate' 的關係，
-             * -1 會將此圖層放在「父層的背景之上」
-             * 但在「父層的內容 (棋子<img>) 之下」。
-             * 這就是我們要的！
-            */
-            z-index: -1; 
+        @media (max-width: 700px) {
+            body { padding: 0 10px 14px; }
+            header.top { padding: 10px 0; gap: 8px; }
+            .brand .tag { display: none; }
+            #theme-button .lbl { display: none; }
+            #app-container { gap: 12px; }
+            .card { padding: 12px; border-radius: 12px; }
+            #input-section { order: 1; flex-basis: 100%; max-height: none; }
+            #board-section { order: 2; }
+            #sidebar { order: 3; flex-basis: 100%; max-height: none; }
+            #analysis-container { max-height: 60vh; }
+            #board-card { width: 100%; }
+            #board-options { gap: 10px; }
+            .game-list { max-height: 50vh; }
         }
-
-        /* 3. 【重要】
-         * 請「刪除」掉您 CSS 中任何有關
-         * .highlight-last-move img { ... } 的規則。
-         * (也就是 v5 版本的第三點)
-        */
-
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition: none !important; }
+        }
     </style>
 </head>
 <body>
 
+    <header class="top">
+        <div class="brand">
+            <img src="icons/icon-192.png" alt="">
+            <div style="min-width:0">
+                <h1>西洋棋復盤</h1>
+                <div class="tag">免費．Stockfish 在你的瀏覽器裡分析，不上傳任何資料</div>
+            </div>
+        </div>
+        <span class="spacer"></span>
+        <button id="install-button" class="icon-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+            安裝 App
+        </button>
+        <button id="theme-button" class="icon-btn" type="button" aria-label="切換深淺色" title="切換深淺色">
+            <svg class="ic-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>
+            <svg class="ic-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            <svg class="ic-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+            <span class="lbl">跟隨系統</span>
+        </button>
+    </header>
+
     <div id="app-container">
 
-        <!-- 左側：輸入區 -->
-        <div id="input-section">
-            <h4>1. 上傳你的 PGN 檔案</h4>
-            <input type="file" id="pgn-file-input" accept=".pgn">
-            <hr style="margin: 15px 0;">
-            <h4>2. 或直接貼上 PGN 內容</h4>
-            <textarea id="pgn-text-input" placeholder="在這裡貼上 PGN..."></textarea>
-            <button id="analyze-button">開始分析</button>
+        <!-- 左側：匯入區 -->
+        <div id="input-section" class="card">
+            <div class="tabs" role="tablist">
+                <button type="button" data-tab="chesscom" class="active">Chess.com</button>
+                <button type="button" data-tab="lichess">Lichess</button>
+                <button type="button" data-tab="pgn">PGN</button>
+            </div>
+
+            <div class="tab-panel active" id="tab-chesscom">
+                <form class="row" id="chesscom-form">
+                    <input type="text" id="chesscom-user" placeholder="Chess.com 帳號" autocomplete="username" autocapitalize="off" spellcheck="false">
+                    <button class="btn btn-primary" type="submit">抓對局</button>
+                </form>
+                <p class="hint">輸入帳號就會列出最近的對局，點一下直接分析。用的是 Chess.com 公開資料，不需要登入。</p>
+                <div class="game-list" id="chesscom-list"></div>
+            </div>
+
+            <div class="tab-panel" id="tab-lichess">
+                <form class="row" id="lichess-form">
+                    <input type="text" id="lichess-user" placeholder="Lichess 帳號" autocomplete="username" autocapitalize="off" spellcheck="false">
+                    <button class="btn btn-primary" type="submit">抓對局</button>
+                </form>
+                <p class="hint">也可以在 PGN 分頁直接貼上 Lichess 對局網址。</p>
+                <div class="game-list" id="lichess-list"></div>
+            </div>
+
+            <div class="tab-panel" id="tab-pgn">
+                <label class="file-drop" id="file-drop">
+                    <input type="file" id="pgn-file-input" accept=".pgn,text/plain,application/x-chess-pgn">
+                    <span><b>選擇 .pgn 檔</b>，或把檔案拖到這裡</span>
+                    <span id="file-name" style="font-size:.9em"></span>
+                </label>
+                <textarea id="pgn-text-input" placeholder="或在這裡貼上 PGN／Lichess 對局網址…&#10;&#10;Chess.com：對局頁 → 分享 → PGN → 複製"></textarea>
+            </div>
+
+            <div class="analyze-row">
+                <div class="row" style="align-items:center;justify-content:space-between">
+                    <label for="depth-select">分析深度</label>
+                    <select id="depth-select">
+                        <option value="10">快速（深度 10）</option>
+                        <option value="14" selected>標準（深度 14）</option>
+                        <option value="18">深入（深度 18，較慢）</option>
+                    </select>
+                </div>
+                <button id="analyze-button" type="button">分析 PGN</button>
+                <div id="progress"><div></div></div>
+                <div id="status" aria-live="polite"></div>
+            </div>
         </div>
 
         <!-- 中間：棋盤區 -->
         <div id="board-section">
-            <div id="board-card">
-                <!-- 棋盤與箭頭的組合容器 -->
+            <div id="board-card" class="card">
+                <div id="game-title"></div>
                 <div id="board-container-wrapper">
-                    <div id="myBoard"></div> 
-                    <!-- SVG 箭頭層 -->
-                    <svg id="arrow-overlay" width="560" height="560" viewBox="0 0 560 560">
+                    <div id="myBoard"></div>
+                    <svg id="arrow-overlay" viewBox="0 0 560 560" preserveAspectRatio="none">
                         <defs>
                             <marker id="arrowhead-green" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto">
                                 <polygon points="0 0, 4 2, 0 4" fill="#22c55e" />
@@ -381,95 +448,93 @@
                                 <polygon points="0 0, 4 2, 0 4" fill="#f97316" />
                             </marker>
                         </defs>
-                        </svg>
+                    </svg>
                 </div>
-                <!-- 選項區 -->
                 <div id="board-options">
-                      <div>
-                          <label for="board-theme-select">棋盤顏色:</label>
-                          <select id="board-theme-select">
-                              <option value="wood">木紋</option>
-                              <option value="green" selected>綠色</option>
-                              <option value="blue">藍色</option>
-                              <option value="grey">灰色</option>
-                          </select>
-                      </div>
-                      <div>
-                          <label for="piece-theme-select">棋子樣式:</label>
-                          <select id="piece-theme-select">
-                              <option value="wikipedia">維基</option>
-                              <option value="neo">Neo</option>
-                          </select>
-                      </div>
-                      <div>
-                          <button id="theme-toggle" type="button" aria-label="切換深色／淺色模式"></button>
-                      </div>
-                </div>
-            </div> 
-        </div> 
-
-        <!-- 右側：分析區 -->
-        <div id="sidebar">
-            <div id="analysis-controls">
-                <!-- 開局名稱 -->
-                <div id="opening-name-display"></div>
-                <!-- 勝率 -->
-                <div id="win-rate-text">白方: 50% | 黑方: 50%</div>
-                <div id="win-rate-bar-container">
-                    <div id="white-bar"></div>
-                </div>
-                <!-- 控制按鈕 -->
-                <div id="move-controls">
-                    <button id="prev-move">&lt; 上一手</button>
-                    <button id="next-move">下一手 &gt;</button>
-                    <button id="flip-board-button">翻轉棋盤</button>
-                    <button id="mute-toggle-button">
-                        <img id="mute-icon" src="icons/volume_on.png" alt="Mute/Unmute">
-                    </button>
-                </div>
-                <!-- 總結 -->
-                <h4 id="summary-toggle">對局總結 (點擊展開/收合) &#9662;</h4>
-                <div id="analysis-summary-content" style="display: none;"></div>
-                <!-- 分析列表 -->
-                <div id="analysis-container">
-                    <h3>分析結果</h3>
-                    <p>請上傳 PGN 或貼上內容分析。</p>
+                    <div>
+                        <label for="board-theme-select">棋盤</label>
+                        <select id="board-theme-select">
+                            <option value="wood">木紋</option>
+                            <option value="green" selected>綠色</option>
+                            <option value="blue">藍色</option>
+                            <option value="grey">灰色</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="piece-theme-select">棋子</label>
+                        <select id="piece-theme-select">
+                            <option value="wikipedia">維基</option>
+                            <option value="neo">Neo</option>
+                        </select>
+                    </div>
                 </div>
             </div>
-        </div> 
+        </div>
 
-    </div> 
+        <!-- 右側：分析區 -->
+        <div id="sidebar" class="card">
+            <div id="analysis-controls">
+                <div id="opening-name-display"></div>
+                <div class="winrate">
+                    <div class="winrate-labels">
+                        <span class="side">白 <b id="wr-white">50%</b></span>
+                        <span id="eval-text">0.0</span>
+                        <span class="side"><b id="wr-black">50%</b> 黑</span>
+                    </div>
+                    <div id="win-rate-bar-container"><div id="white-bar"></div></div>
+                </div>
+                <svg id="eval-graph" class="empty" viewBox="0 0 300 64" preserveAspectRatio="none" aria-label="整盤勝率走勢，點一下跳到那一步"></svg>
+                <div id="move-controls">
+                    <button id="first-move" class="icon-btn narrow" type="button" aria-label="回到開始" title="回到開始 (Home)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14M18 6l-7 6 7 6"/></svg>
+                    </button>
+                    <button id="prev-move" class="icon-btn" type="button" aria-label="上一手" title="上一手 (←)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+                    </button>
+                    <button id="next-move" class="icon-btn" type="button" aria-label="下一手" title="下一手 (→)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
+                    </button>
+                    <button id="last-move" class="icon-btn narrow" type="button" aria-label="跳到最後" title="跳到最後 (End)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14M6 6l7 6-7 6"/></svg>
+                    </button>
+                    <button id="flip-board-button" class="icon-btn narrow" type="button" aria-label="翻轉棋盤" title="翻轉棋盤">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg>
+                    </button>
+                    <button id="mute-toggle-button" class="icon-btn narrow" type="button" aria-label="音效開關" aria-pressed="false" title="音效開關">
+                        <svg class="ic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+                        <svg class="ic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M16 9l6 6M22 9l-6 6"/></svg>
+                    </button>
+                </div>
+                <div id="summary-box">
+                    <button id="summary-toggle" type="button" aria-expanded="false">
+                        <span>對局總結</span>
+                        <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <div id="analysis-summary-content" style="display: none;"><p class="hint" style="margin:0">分析完成後會在這裡顯示雙方估算水準和每種棋步的數量。</p></div>
+                </div>
+                <div id="analysis-container">
+                    <div class="empty-state">
+                        <div class="big">♞</div>
+                        <h3>挑一盤棋開始復盤</h3>
+                        <p>從左邊輸入 Chess.com 或 Lichess 帳號挑一盤棋，或貼上 PGN。<br>用 <kbd>←</kbd> <kbd>→</kbd> 切換棋步；電腦上按住右鍵拖曳可以畫箭頭。</p>
+                    </div>
+                </div>
+            </div>
+        </div>
 
-    <!-- JS 函式庫 -->
+    </div>
+
+    <footer class="bottom">
+        分析引擎：<a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a>（GPLv3，<a href="engine/COPYING-stockfish.txt">授權</a>）．
+        對局資料來自 Chess.com 與 Lichess 公開 API，本站與兩者無關．
+        棋局只在你的裝置上分析，不會傳到任何伺服器。
+    </footer>
+
     <script src="js/jquery.min.js"></script>
     <script src="js/chessboard-1.0.0.min.js"></script>
+    <script type="module" src="app.js"></script>
 
-    <!-- 我們的 JS -->
-    <script src="app.js"></script>
-    <script>
-        // 深色／淺色切換
-        (function () {
-            var btn = document.getElementById('theme-toggle');
-            var mq = window.matchMedia('(prefers-color-scheme: dark)');
-            function current() {
-                var t = document.documentElement.getAttribute('data-theme');
-                return t || (mq.matches ? 'dark' : 'light');
-            }
-            function label() { btn.textContent = current() === 'dark' ? '淺色模式' : '深色模式'; }
-            btn.addEventListener('click', function () {
-                var next = current() === 'dark' ? 'light' : 'dark';
-                document.documentElement.setAttribute('data-theme', next);
-                try { localStorage.setItem('colorTheme', next); } catch (e) {}
-                label();
-            });
-            mq.addEventListener && mq.addEventListener('change', label);
-            label();
-        })();
-    </script>
-
-    <!-- 聲音 -->
     <audio id="move-sound" src="sounds/move-self.mp3" preload="auto"></audio>
     <audio id="check-sound" src="sounds/check.mp3" preload="auto"></audio>
-
 </body>
 </html>

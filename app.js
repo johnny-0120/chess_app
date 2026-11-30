@@ -1,582 +1,659 @@
-// 全域變數
+// 西洋棋復盤 — 前端邏輯
+import { analyzePgn, cancelAnalysis, splitPgn, warmUpEngine, engineInfo } from './js/analyzer.js';
+import { fetchChessComGames, fetchLichessGames, parseGameUrl, fetchLichessGamePgn, looksLikePgn } from './js/importers.js';
+
 var isMuted = false;
 var board = null;
 var currentAnalysisData = [];
 var currentMoveIndex = -1;
-// var highlightedSquares = []; // (已改用 CSS class 控制，此變數可暫時保留或移除，下面程式碼主要依賴 jQuery 選擇器清除)
+var currentStartFen = 'start';
 var currentBoardTheme = 'green';
 var currentPieceTheme = 'wikipedia';
-var rightClickStartSquare = null; // <-- 【新】加入此行
+var rightClickStartSquare = null;
+var analyzing = false;
 
-// 當頁面 DOM 載入完成後執行
-$(document).ready(function() {
-    console.log("Document ready 已觸發。");
+function store(key, val) {
+    try { if (val === undefined) return localStorage.getItem(key); localStorage.setItem(key, val); } catch (e) { return null; }
+}
 
-    // --- 1. 從 localStorage 載入設定 ---
-    var savedPieceTheme = localStorage.getItem('pieceTheme');
+$(function () {
+    // --- 1. 載入設定 ---
+    var savedPieceTheme = store('pieceTheme');
     if (savedPieceTheme && ['wikipedia', 'neo'].includes(savedPieceTheme)) {
         currentPieceTheme = savedPieceTheme;
         $('#piece-theme-select').val(savedPieceTheme);
     }
-    var savedBoardTheme = localStorage.getItem('boardTheme');
+    var savedBoardTheme = store('boardTheme');
     if (savedBoardTheme) {
         currentBoardTheme = savedBoardTheme;
         $('#board-theme-select').val(savedBoardTheme);
     }
+    var savedDepth = store('depth');
+    if (savedDepth) $('#depth-select').val(savedDepth);
+    $('#chesscom-user').val(store('chesscomUser') || '');
+    $('#lichess-user').val(store('lichessUser') || '');
+    var savedTab = store('tab');
+    if (savedTab) switchTab(savedTab);
 
-    // --- 2. 初始化棋盤 ---
+    // --- 2. 棋盤 ---
+    sizeBoard();
     board = Chessboard('myBoard', {
         position: 'start',
         draggable: false,
-        pieceTheme: `img/chesspieces/${currentPieceTheme}/{piece}.png`
+        pieceTheme: pieceThemePath()
     });
     applyBoardTheme(currentBoardTheme);
+    var resizeTimer = null;
+    $(window).on('resize', function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function () {
+            sizeBoard();
+            board.resize();
+            if (currentMoveIndex >= 0) showMove(currentMoveIndex, true);
+        }, 120);
+    });
 
-    // --- 3. 綁定按鈕事件 ---
-    
-    // 開始分析
+    // --- 3. 事件 ---
+    $('.tabs button').on('click', function () { switchTab($(this).data('tab')); });
     $('#analyze-button').on('click', startAnalysis);
-    
-    // 上一手 / 下一手
-    $('#prev-move').on('click', function() { showMove(currentMoveIndex - 1); });
-    $('#next-move').on('click', function() { showMove(currentMoveIndex + 1); });
-
-    // 翻轉棋盤 (同時要重繪箭頭)
-    $('#flip-board-button').on('click', function() {
-        if (board) {
-            board.flip();
-            // 翻轉後，如果有顯示中的棋步，強制重繪以更新箭頭方向
-            if (currentMoveIndex >= 0) {
-                // 傳入 true 作為第二個參數，表示強制重繪，即使 index 沒變
-                showMove(currentMoveIndex, true);
-            }
-        }
+    $('#depth-select').on('change', function () { store('depth', $(this).val()); });
+    $('#prev-move').on('click', function () { showMove(currentMoveIndex - 1); });
+    $('#next-move').on('click', function () { showMove(currentMoveIndex + 1); });
+    $('#first-move').on('click', function () { showMove(-1); });
+    $('#last-move').on('click', function () { showMove(currentAnalysisData.length - 1); });
+    $('#theme-button').on('click', cycleTheme);
+    applyTheme(store('theme') || 'auto');
+    if (window.matchMedia) {
+        var mq = window.matchMedia('(prefers-color-scheme: dark)');
+        var onMq = function () { if ((store('theme') || 'auto') === 'auto') applyTheme('auto'); };
+        if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
+    }
+    $('#eval-graph').on('click', function (e) {
+        var n = currentAnalysisData.length;
+        if (!n) return;
+        var rect = this.getBoundingClientRect();
+        var x = (e.clientX - rect.left) / rect.width;
+        showMove(Math.max(0, Math.min(n - 1, Math.round(x * (n - 1)))));
     });
-
-    // 靜音切換
-    $('#mute-toggle-button').on('click', function() {
-        isMuted = !isMuted;
-        $('#mute-icon').attr('src', isMuted ? 'icons/volume_off.png' : 'icons/volume_on.png');
-        if (isMuted) {
-            try {
-                document.getElementById('move-sound').pause();
-                document.getElementById('check-sound').pause();
-            } catch (e) {}
-        }
-    });
-
-    // 總結區塊收合
-    $('#summary-toggle').on('click', function() {
-        var $content = $('#analysis-summary-content');
-        $content.slideToggle(200);
-        setTimeout(function() {
-            var arrow = $content.is(':visible') ? '&#9652;' : '&#9662;';
-            $('#summary-toggle').html('對局總結 (點擊展開/收合) ' + arrow);
-        }, 210);
-    });
-
-    // 棋步列表點擊
-    $('#analysis-container').on('click', '.move-item-col', function() {
-        var index = $(this).data('index');
-        if (typeof index !== 'undefined') {
-            showMove(parseInt(index, 10));
-        }
-    });
-
-    // 下拉選單變更
-    $('#board-theme-select').on('change', function() {
-        applyBoardTheme($(this).val());
-    });
-    $('#piece-theme-select').on('change', function() {
-        applyPieceTheme($(this).val());
-    });
-
-// --- 【新】滑鼠右鍵繪製箭頭的功能 ---
-    var $boardContainer = $('#board-container-wrapper'); // 綁定到棋盤的父容器
-    // (rightClickStartSquare 已移至全域)
-
-    // 1. 阻止棋盤預設的右鍵選單
-    $boardContainer.on('contextmenu', function(e) {
+    var $drop = $('#file-drop');
+    $drop.on('dragover', function (e) { e.preventDefault(); $drop.addClass('drag'); });
+    $drop.on('dragleave drop', function () { $drop.removeClass('drag'); });
+    $drop.on('drop', function (e) {
         e.preventDefault();
+        var f = e.originalEvent.dataTransfer && e.originalEvent.dataTransfer.files[0];
+        if (!f) return;
+        $('#file-name').text(f.name);
+        f.text().then(function (t) { $('#pgn-text-input').val(t); });
     });
+    $(document).on('keydown', function (e) {
+        if ($(e.target).is('input, textarea, select')) return;
+        if (e.key === 'ArrowLeft') { showMove(currentMoveIndex - 1); e.preventDefault(); }
+        if (e.key === 'ArrowRight') { showMove(currentMoveIndex + 1); e.preventDefault(); }
+        if (e.key === 'Home') { showMove(-1); e.preventDefault(); }
+        if (e.key === 'End') { showMove(currentAnalysisData.length - 1); e.preventDefault(); }
+    });
+    $('#flip-board-button').on('click', function () {
+        board.flip();
+        showMove(currentMoveIndex, true);
+    });
+    $('#mute-toggle-button').on('click', function () {
+        isMuted = !isMuted;
+        $(this).toggleClass('muted', isMuted).attr('aria-pressed', String(isMuted));
+    });
+    $('#summary-toggle').on('click', function () { setSummaryOpen(!$('#summary-box').hasClass('open')); });
+    $('#analysis-container').on('click', '.move-item-col', function () {
+        var index = $(this).data('index');
+        if (typeof index !== 'undefined') showMove(parseInt(index, 10));
+    });
+    $('#board-theme-select').on('change', function () { applyBoardTheme($(this).val()); });
+    $('#piece-theme-select').on('change', function () { applyPieceTheme($(this).val()); });
 
-    // 2. 監聽滑鼠右鍵按下 (記住起始點)
-    $boardContainer.on('mousedown', function(e) {
-        if (e.which !== 3) return; // 只處理右鍵
-        var $square = $(e.target).closest('[data-square]'); // 找到點擊的格子
-        if ($square.length) {
-            rightClickStartSquare = $square.data('square');
+    $('#chesscom-form').on('submit', function (e) { e.preventDefault(); loadGameList('chesscom'); });
+    $('#lichess-form').on('submit', function (e) { e.preventDefault(); loadGameList('lichess'); });
+    $('#input-section').on('click', '.game-item', function () {
+        var g = $(this).data('game');
+        if (!g) return;
+        $('.game-item').removeClass('current');
+        $(this).addClass('current');
+        if (window.innerWidth <= 1180) {
+            var el = document.getElementById('board-section');
+            if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+        $('#pgn-text-input').val(g.pgn);
+        runAnalysis(g.pgn, g);
+    });
+    $('#pgn-file-input').on('change', function () {
+        var f = this.files && this.files[0];
+        if (!f) return;
+        $('#file-name').text(f.name);
+        f.text().then(function (t) { $('#pgn-text-input').val(t); });
     });
 
-    // 3. 監聽滑鼠右鍵放開 (繪製或清除)
-    $boardContainer.on('mouseup', function(e) {
-        if (e.which !== 3) return; // 只處理右鍵
-
+    // 右鍵畫箭頭
+    var $boardContainer = $('#board-container-wrapper');
+    $boardContainer.on('contextmenu', function (e) { e.preventDefault(); });
+    $boardContainer.on('mousedown', function (e) {
+        if (e.which !== 3) return;
         var $square = $(e.target).closest('[data-square]');
-        
-        if (rightClickStartSquare && $square.length) {
-            // 右鍵有按下，且在一個格子上放開
-            var endSquare = $square.data('square');
-            if (endSquare === rightClickStartSquare) {
-                // 如果在同一個格子放開 (只是點擊) -> 清除所有「手動」箭頭
-                clearManualArrows();
-            } else {
-                // 如果在不同格子放開 (拖曳) -> 繪製橘色箭頭
-                drawArrow(rightClickStartSquare, endSquare, 'orange');
-            }
-        } else if (!rightClickStartSquare && !$square.length) {
-             // 如果在棋盤外圍點擊
-             clearManualArrows();
-        }
-        
-        rightClickStartSquare = null; // 重置起始點
+        if ($square.length) rightClickStartSquare = $square.data('square');
     });
-    // --- 結束 繪製箭頭功能 ---
+    $boardContainer.on('mouseup', function (e) {
+        if (e.which !== 3) return;
+        var $square = $(e.target).closest('[data-square]');
+        if (rightClickStartSquare && $square.length) {
+            var endSquare = $square.data('square');
+            if (endSquare === rightClickStartSquare) clearManualArrows();
+            else drawArrow(rightClickStartSquare, endSquare, 'orange');
+        } else if (!rightClickStartSquare && !$square.length) {
+            clearManualArrows();
+        }
+        rightClickStartSquare = null;
+    });
 
-}); // --- $(document).ready 結束 ---
-
+    setupPwa();
+    handleIncoming();
+});
 
 // =========================================
-//  核心功能函式
+//  匯入
 // =========================================
 
-/**
- * 開始分析：重置狀態並發送 PGN
- */
-function startAnalysis() {
-    var pgnText = "";
+function switchTab(tab) {
+    if (!['chesscom', 'lichess', 'pgn'].includes(tab)) return;
+    $('.tabs button').removeClass('active').filter('[data-tab="' + tab + '"]').addClass('active');
+    $('.tab-panel').removeClass('active');
+    $('#tab-' + tab).addClass('active');
+    store('tab', tab);
+}
+
+var SPEED_ZH = { bullet: '子彈', blitz: '快棋', rapid: '快速', daily: '每日', classical: '慢棋', correspondence: '通信', ultraBullet: '超快' };
+
+async function loadGameList(site) {
+    var $input = $(site === 'chesscom' ? '#chesscom-user' : '#lichess-user');
+    var $list = $(site === 'chesscom' ? '#chesscom-list' : '#lichess-list');
+    var user = $input.val().trim();
+    if (!user) { $input.trigger('focus'); return; }
+    store(site === 'chesscom' ? 'chesscomUser' : 'lichessUser', user);
+    setStatus('正在抓取 ' + (site === 'chesscom' ? 'Chess.com' : 'Lichess') + ' 對局…');
+    $list.empty();
+    try {
+        var games = site === 'chesscom' ? await fetchChessComGames(user) : await fetchLichessGames(user);
+        if (!games.length) { setStatus('這個帳號最近沒有標準西洋棋對局。'); return; }
+        games.forEach(function (g) {
+            var d = g.date;
+            var dateStr = d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
+            var $btn = $('<button type="button" class="game-item"></button>');
+            $btn.html(
+                '<span class="res ' + g.result + '">' + escapeHTML(g.resultText) + '</span><div class="gi-body">' +
+                '<div class="players">' + escapeHTML(g.white) + (g.whiteElo ? ' <span class="elo">' + g.whiteElo + '</span>' : '') + ' vs ' +
+                escapeHTML(g.black) + (g.blackElo ? ' <span class="elo">' + g.blackElo + '</span>' : '') + '</div>' +
+                '<div class="meta">' + escapeHTML(SPEED_ZH[g.speed] || g.speed || '') + '．' + dateStr + '．你執' + (g.myColor === 'white' ? '白' : '黑') + '</div></div>'
+            );
+            $btn.data('game', g);
+            $list.append($btn);
+        });
+        setStatus('找到 ' + games.length + ' 盤，點一盤開始分析。');
+    } catch (err) {
+        console.error(err);
+        setStatus(err && err.message ? err.message : '抓取失敗，請稍後再試。', true);
+    }
+}
+
+// PWA 分享 / 網址參數 / 檔案開啟
+async function handleIncoming() {
+    var params = new URLSearchParams(location.search);
+    var text = [params.get('pgn'), params.get('text'), params.get('url'), params.get('title')].filter(Boolean).join('\n');
+    if (params.get('chesscom')) { switchTab('chesscom'); $('#chesscom-user').val(params.get('chesscom')); loadGameList('chesscom'); }
+    if (params.get('lichess')) { switchTab('lichess'); $('#lichess-user').val(params.get('lichess')); loadGameList('lichess'); }
+    if (text) {
+        history.replaceState(null, '', location.pathname);
+        switchTab('pgn');
+        $('#pgn-text-input').val(text);
+        startAnalysis();
+    }
+    if ('launchQueue' in window) {
+        window.launchQueue.setConsumer(async function (launchParams) {
+            if (!launchParams.files || !launchParams.files.length) return;
+            var file = await launchParams.files[0].getFile();
+            var t = await file.text();
+            switchTab('pgn');
+            $('#pgn-text-input').val(t);
+            startAnalysis();
+        });
+    }
+}
+
+// =========================================
+//  分析
+// =========================================
+
+async function startAnalysis() {
+    var raw = ($('#pgn-text-input').val() || '').trim();
     var fileInput = $('#pgn-file-input')[0];
-    var textInput = $('#pgn-text-input').val();
-    var analysisContainer = $('#analysis-container');
+    if (!raw && fileInput.files && fileInput.files.length) raw = (await fileInput.files[0].text()).trim();
+    if (!raw) { switchTab('pgn'); setStatus('請貼上 PGN、上傳 PGN 檔，或從 Chess.com / Lichess 挑一盤。', true); return; }
 
-    analysisContainer.html("<h3>分析中...</h3><p style='padding: 10px;'>正在將 PGN 發送到後端伺服器...<br>這可能需要 10-30 秒，請稍候。</p>");
+    // 文字裡有網址？
+    var urlMatch = raw.match(/https?:\/\/\S+/);
+    var link = urlMatch ? parseGameUrl(urlMatch[0]) : null;
+    if (link && !looksLikePgn(raw)) {
+        if (link.site === 'lichess') {
+            try {
+                setStatus('正在從 Lichess 下載這盤棋…');
+                raw = (await fetchLichessGamePgn(link.id)).trim();
+                $('#pgn-text-input').val(raw);
+            } catch (e) { setStatus(e.message, true); return; }
+        } else {
+            switchTab('chesscom');
+            setStatus('Chess.com 單盤網址無法直接讀取：請輸入你的帳號從清單挑，或在對局頁按「分享 → PGN → 複製」再貼上。', true);
+            return;
+        }
+    }
 
-    // 重設所有狀態
-    board.position('start');
-    updateWinRateDisplay(50, 50);
+    var games = splitPgn(raw);
+    if (games.length > 1) setStatus('這份 PGN 有 ' + games.length + ' 盤棋，先分析第 1 盤。');
+    runAnalysis(games[0] || raw);
+}
+
+async function runAnalysis(pgnString, meta) {
+    if (analyzing) cancelAnalysis();
+    analyzing = true;
+    var depth = parseInt($('#depth-select').val(), 10) || 14;
+    var $container = $('#analysis-container');
+    $container.html('<div class="empty-state"><div class="big">⏳</div><h3>分析中…</h3><p>第一次使用要下載約 7MB 的 Stockfish 引擎，之後會快取在裝置上、離線也能用。</p></div>');
+    drawEvalGraph();
+    $('#analyze-button').prop('disabled', true).text('分析中…');
+    $('#progress').show().children().css('width', '0%');
+
     currentAnalysisData = [];
     currentMoveIndex = -1;
-    removeHighlights(); // 清除舊高亮
-    
-    // --- 【修正】 ---
-    // 替換掉舊的 clearArrows()
-    clearAutoArrows();  // 清除自動（綠色）箭頭
-    clearManualArrows(); // 清除手動（橘色）箭頭
-    // --- 結束修正 ---
-    
-    $('#analysis-summary-content').hide().html("");
-    $('#summary-toggle').html('對局總結 (點擊展開/收合) &#9662;');
-    $('#opening-name-display').html("<i>讀取開局名稱...</i>");
+    removeHighlights();
+    clearAutoArrows();
+    clearManualArrows();
+    $('#analysis-summary-content').html('<p class="hint" style="margin:0">分析中…</p>');
+    setSummaryOpen(false);
+    $('#opening-name-display').text('');
+    setStatus('啟動引擎…');
 
-    // 讀取 PGN
-    if (textInput && textInput.trim() !== "") {
-        processPGN(textInput.trim());
-    } else if (fileInput.files.length > 0) {
-        var reader = new FileReader();
-        reader.onload = function(e) {
-            processPGN(e.target.result);
-        };
-        reader.onerror = function() {
-            analysisContainer.html("<h3>錯誤</h3><p>讀取檔案時發生錯誤。</p>");
-        };
-        reader.readAsText(fileInput.files[0]);
-    } else {
-        analysisContainer.html("<h3>錯誤</h3><p>請上傳 PGN 檔案或在文字框中貼上內容。</p>");
-    }
-}
-
-/**
- * 發送 PGN 到後端並處理回應
- */
-async function processPGN(pgnString) {
-    var analysisContainer = $('#analysis-container');
+    var started = Date.now();
     try {
-        // 注意：請確保此 URL 與您 server.py 的設定一致
-        const response = await fetch('http://127.0.0.1:5000/analyze', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pgn: pgnString })
-        });
-
-        if (response.ok) {
-            const data = await response.json();
-            if (data.status === 'success') {
-                currentAnalysisData = data.analysis;
-                displayAnalysis(currentAnalysisData);
-                displaySummary(data.summary);
-
-                // 顯示開局名稱
-                var openingInfo = data.opening_name || { en: "Unknown Opening", zh: "未知開局" };
-                var openingHTML = escapeHTML(openingInfo.en);
-                if (openingInfo.zh && openingInfo.zh.trim() !== "") {
-                    openingHTML += ` / ${escapeHTML(openingInfo.zh)}`;
-                }
-                $('#opening-name-display').html(openingHTML);
-
-            } else {
-                analysisContainer.html("<h3>後端錯誤</h3><p>" + escapeHTML(data.error) + "</p>");
+        await warmUpEngine();
+        var info = engineInfo();
+        var data = await analyzePgn(pgnString, {
+            depth: depth,
+            onProgress: function (done, total) {
+                $('#progress > div').css('width', Math.round(done / total * 100) + '%');
+                setStatus('分析中：' + done + ' / ' + total + ' 個局面' + (info && info.threads > 1 ? '（' + info.threads + ' 執行緒）' : ''));
             }
-        } else {
-            analysisContainer.html("<h3>伺服器錯誤</h3><p>HTTP 狀態碼: " + response.status + "</p>");
+        });
+        if (data.cancelled) return;
+        if (data.error) {
+            $container.html('<div class="empty-state"><div class="big">⚠️</div><h3>無法分析</h3><p>' + escapeHTML(data.error) + '</p></div>');
+            setStatus(data.error, true);
+            return;
         }
-    } catch (error) {
-        analysisContainer.html("<h3>連線錯誤</h3><p>無法連線到後端伺服器。請確認 `python server.py` 正在運行。</p>");
-        console.error("Fetch error:", error);
+        currentStartFen = data.start_fen;
+        currentAnalysisData = data.analysis;
+        setGameTitle(data.headers, meta);
+        orientForPlayer(data.headers, meta);
+        displayAnalysis(currentAnalysisData);
+        displaySummary(data.summary);
+        var o = data.opening_name || { en: 'Unknown Opening', zh: '未知開局' };
+        var openingHTML = escapeHTML(o.en);
+        if (o.zh && o.zh.trim() !== '' && o.zh !== o.en) openingHTML += ' / ' + escapeHTML(o.zh);
+        $('#opening-name-display').html(openingHTML);
+        drawEvalGraph();
+        setSummaryOpen(true);
+        setStatus('完成！花了 ' + Math.round((Date.now() - started) / 1000) + ' 秒。用 ← → 逐步看。');
+    } catch (err) {
+        console.error(err);
+        $container.html('<div class="empty-state"><div class="big">⚠️</div><h3>發生錯誤</h3><p>' + escapeHTML(String(err && err.message || err)) + '</p></div>');
+        setStatus('分析失敗，請重新整理再試。', true);
+    } finally {
+        analyzing = false;
+        $('#analyze-button').prop('disabled', false).text('分析 PGN');
+        $('#progress').hide();
     }
 }
 
+function setGameTitle(h, meta) {
+    h = h || {};
+    var known = function (v) { return v && v !== '?' ? v : ''; };
+    var w = known(h.White) || (meta && meta.white) || '白方';
+    var b = known(h.Black) || (meta && meta.black) || '黑方';
+    var we = h.WhiteElo ? ' <span class="elo">' + escapeHTML(h.WhiteElo) + '</span>' : '';
+    var be = h.BlackElo ? ' <span class="elo">' + escapeHTML(h.BlackElo) + '</span>' : '';
+    var res = h.Result && h.Result !== '*' ? '<span class="result">' + escapeHTML(h.Result) + '</span>' : '';
+    $('#game-title').html('<span class="pl">♔ ' + escapeHTML(w) + we + '</span><span class="vs">vs</span><span class="pl">♚ ' + escapeHTML(b) + be + '</span>' + res);
+}
+
+function orientForPlayer(h, meta) {
+    var want = 'white';
+    if (meta && meta.myColor) want = meta.myColor;
+    else {
+        var u = ((store('chesscomUser') || '') + '|' + (store('lichessUser') || '')).toLowerCase().split('|').filter(Boolean);
+        if (h && h.Black && u.includes(String(h.Black).toLowerCase())) want = 'black';
+    }
+    if (board.orientation() !== want) board.orientation(want);
+}
+
+function setStatus(msg, isError) {
+    $('#status').text(msg || '').toggleClass('error', !!isError);
+}
 
 // =========================================
-//  高亮與箭頭繪製 (SVG)
+//  棋盤尺寸
 // =========================================
 
-/**
- * 高亮特定格子 (使用 CSS class)
- */
-function highlightSquare(square, cssClass) {
-    var $square = $('#myBoard .square-' + square);
-    $square.addClass(cssClass);
+function sizeBoard() {
+    var $wrap = $('#board-container-wrapper');
+    var avail = $('#board-section').width() || 560;
+    var isNarrow = window.innerWidth <= 700;
+    var pad = isNarrow ? 24 : 40;
+    var maxByHeight = isNarrow ? 9999 : Math.max(280, window.innerHeight - 250);
+    var size = Math.min(560, avail - pad, maxByHeight);
+    size = Math.max(240, Math.floor(size / 8) * 8);
+    $wrap.css({ width: size + 'px', height: size + 'px' });
 }
 
-/**
- * 清除所有格子高亮
- */
-function removeHighlights() {
-    $('#myBoard .square-55d63').removeClass('highlight-last-move highlight-best-move highlight-actual-move');
-}
+// =========================================
+//  高亮與箭頭 (SVG，座標固定在 560 的 viewBox)
+// =========================================
 
-/**
- * 【新】清除 SVG 上的「自動」箭頭 (綠色)
- */
-function clearAutoArrows() {
-    $('#arrow-overlay .auto-arrow').remove();
-}
+function highlightSquare(square, cssClass) { $('#myBoard .square-' + square).addClass(cssClass); }
+function removeHighlights() { $('#myBoard .square-55d63').removeClass('highlight-last-move highlight-best-move highlight-actual-move'); }
+function clearAutoArrows() { $('#arrow-overlay .auto-arrow').remove(); }
+function clearManualArrows() { $('#arrow-overlay .manual-arrow').remove(); }
 
-/**
- * 【新】清除 SVG 上的「手動」箭頭 (橘色)
- */
-function clearManualArrows() {
-    $('#arrow-overlay .manual-arrow').remove();
-}
-
-/**
- * 【修改】將棋盤座標 (e.g., "e4") 轉換為 SVG 像素座標
- *
- * (您的舊版本可能沒有 + squareSize / 2，導致箭頭沒有置中)
- */
 function squareToCoords(square) {
-    var fileStr = square.charAt(0); // 'a' 到 'h'
-    var rankStr = square.charAt(1); // '1' 到 '8'
-    var file = fileStr.charCodeAt(0) - 'a'.charCodeAt(0); // 0-7
-    var rank = parseInt(rankStr) - 1; // 0-7 (0 is rank 1, 7 is rank 8)
-
-    var squareSize = 70; // 棋盤 560px / 8格 = 70px
-    var x, y;
-
-    // 根據棋盤目前的翻轉狀態計算座標
-    if (board.orientation() === 'white') {
-        // 白方在下
-        x = file * squareSize + squareSize / 2; // 【重要】加上半個格子寬度
-        y = (7 - rank) * squareSize + squareSize / 2; // 【重要】加上半個格子高度
-    } else {
-        // 黑方在下
-        x = (7 - file) * squareSize + squareSize / 2; // 【重要】加上半個格子寬度
-        y = rank * squareSize + squareSize / 2; // 【重要】加上半個格子高度
-    }
-
-    return { x: x, y: y };
+    var file = square.charCodeAt(0) - 97;
+    var rank = parseInt(square.charAt(1), 10) - 1;
+    var s = 70;
+    if (board.orientation() === 'white') return { x: file * s + s / 2, y: (7 - rank) * s + s / 2 };
+    return { x: (7 - file) * s + s / 2, y: rank * s + s / 2 };
 }
 
-/**
- * 【修改】在 SVG 上繪製箭頭 (線條變細、透明度增加)
- * @param {string} from - 起始格 (e.g., "e2")
- * @param {string} to - 結束格 (e.g., "e4")
- * @param {string} colorType - 'green' (自動) 或 'orange' (手動)
- */
 function drawArrow(from, to, colorType) {
     if (!from || !to || from === 'N/A' || to === 'N/A') return;
-
     var start = squareToCoords(from);
     var end = squareToCoords(to);
-
-    var colorHex, markerId, arrowClass;
-
-    if (colorType === 'green') {
-        colorHex = '#22c55e';
-        markerId = 'url(#arrowhead-green)';
-        arrowClass = 'arrow auto-arrow'; // 自動箭頭 class
-    } else {
-        colorHex = '#f97316';
-        markerId = 'url(#arrowhead-orange)';
-        arrowClass = 'arrow manual-arrow'; // 手動箭頭 class
-    }
-
-    // 使用原生 DOM 創建 SVG 元素
-    var line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", start.x);
-    line.setAttribute("y1", start.y);
-    line.setAttribute("x2", end.x);
-    line.setAttribute("y2", end.y);
-    line.setAttribute("stroke", colorHex);
-    
-    // --- 【修改】 ---
-    line.setAttribute("stroke-width", "8");      // 箭頭線條寬度 (從 10 降為 8)
-    line.setAttribute("stroke-opacity", "0.6");  // 透明度 (從 0.8 降為 0.6)
-    // --- 結束修改 ---
-
-    line.setAttribute("marker-end", markerId);    // 箭頭尖端
-    line.setAttribute("pointer-events", "none");  // 讓滑鼠點擊穿透
-    line.setAttribute("class", arrowClass);
-
-    $('#arrow-overlay').append(line);
+    var green = colorType === 'green';
+    var line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', start.x); line.setAttribute('y1', start.y);
+    line.setAttribute('x2', end.x); line.setAttribute('y2', end.y);
+    line.setAttribute('stroke', green ? '#22c55e' : '#f97316');
+    line.setAttribute('stroke-width', '8');
+    line.setAttribute('stroke-opacity', '0.6');
+    line.setAttribute('marker-end', green ? 'url(#arrowhead-green)' : 'url(#arrowhead-orange)');
+    line.setAttribute('pointer-events', 'none');
+    line.setAttribute('class', green ? 'arrow auto-arrow' : 'arrow manual-arrow');
+    document.getElementById('arrow-overlay').appendChild(line);
 }
 
-
 // =========================================
-//  顯示棋步的主函式
+//  顯示棋步
 // =========================================
 
-/**
- * 【修改】顯示指定索引的棋步 (更新綠箭頭顯示邏輯)
- * @param {number} index - 棋步索引
- * @param {boolean} forceRedraw - 是否強制重繪 (用於翻轉棋盤時)
- */
-function showMove(index, forceRedraw = false) {
-    // 1. 邊界檢查
-    var minIndex = -1;
+function showMove(index, forceRedraw) {
     var maxIndex = currentAnalysisData.length - 1;
-    if (index < minIndex) index = minIndex;
+    if (index < -1) index = -1;
     if (index > maxIndex) index = maxIndex;
-
-    // 如果索引沒變且不是強制重繪，則忽略
-    if (index === currentMoveIndex && !forceRedraw) {
-        return;
-    }
-    
+    if (index === currentMoveIndex && !forceRedraw) return;
     currentMoveIndex = index;
 
-    // 2. 清除舊狀態
-    removeHighlights();        // 清除旧的黃色高亮
-    clearAutoArrows();         // 只清除「自動」的綠色箭頭
-    // (保留使用者手動繪製的橘色箭頭)
-    
+    removeHighlights();
+    clearAutoArrows();
     $('#analysis-container .move-item-col').removeClass('selected');
+    updateGraphMarker(index);
 
-    // 3. 處理初始局面 (-1)
     if (index === -1) {
-        board.position('start');
-        updateWinRateDisplay(50, 50);
-        $('#analysis-container').animate({ scrollTop: 0 }, 150);
-        clearAutoArrows();     // 回到開局時，清除自動箭頭
-        clearManualArrows();   // 回到開局時，清除手動箭頭
+        board.position(currentStartFen, false);
+        updateWinRateDisplay(50, 50, null);
+        $('#analysis-container').stop().animate({ scrollTop: 0 }, 150);
         return;
     }
 
-    // 4. 獲取數據並更新顯示
     var moveData = currentAnalysisData[index];
-    if (moveData) {
-        // 更新棋盤
-        board.position(moveData.fen);
+    if (!moveData) return;
+    board.position(moveData.fen, !forceRedraw);
 
-        // 播放聲音 (僅在非強制重繪時播放)
-        if (!isMuted && !forceRedraw) {
-            try {
-                var sound = moveData.is_check ? document.getElementById('check-sound') : document.getElementById('move-sound');
-                if (sound) { sound.currentTime = 0; sound.play(); }
-            } catch (e) {}
-        }
+    if (!isMuted && !forceRedraw) {
+        try {
+            var sound = document.getElementById(moveData.is_check ? 'check-sound' : 'move-sound');
+            if (sound) { sound.currentTime = 0; sound.play().catch(function () {}); }
+        } catch (e) {}
+    }
 
-        // 更新勝率
-        updateWinRateDisplay(moveData.win_rate_white, moveData.win_rate_black);
+    updateWinRateDisplay(moveData.win_rate_white, moveData.win_rate_black, moveData.score_cp);
+    var $moveCol = $('#analysis-container .move-item-col[data-index="' + index + '"]');
+    $moveCol.addClass('selected');
+    scrollToMove($moveCol.closest('.move-pair'));
 
-        // 高亮列表並滾動
-        var $moveCol = $('#analysis-container .move-item-col[data-index="' + index + '"]');
-        $moveCol.addClass('selected');
-        scrollToMove($moveCol.closest('.move-pair'));
-
-        // --- A. 高亮「實際走法」的格子 (黃色背景) ---
-        if (moveData.actual_move_from && moveData.actual_move_to) {
-            highlightSquare(moveData.actual_move_from, 'highlight-last-move');
-            highlightSquare(moveData.actual_move_to, 'highlight-last-move');
-        }
-
-        // --- B. 【修改】如果是「任何非最佳棋步」，自動繪製「綠色」最佳箭頭 ---
-        if (moveData.move_quality && 
-            moveData.move_quality !== "Best Move" &&
-            moveData.move_quality !== "Book Move") { // (也排除 "Book Move"，以備將來)
-            
-            // 只要不是 "Best Move"，就顯示綠色箭頭
-            drawArrow(moveData.best_move_from, moveData.best_move_to, 'green');
-        }
-        
-        // --- C. (手動橘色箭頭由 'mousedown'/'mouseup' 事件獨立處理，不受此函式影響) ---
+    highlightSquare(moveData.actual_move_from, 'highlight-last-move');
+    highlightSquare(moveData.actual_move_to, 'highlight-last-move');
+    if (moveData.move_quality && moveData.move_quality !== 'Best Move' && moveData.move_quality !== 'Book Move') {
+        drawArrow(moveData.best_move_from, moveData.best_move_to, 'green');
     }
 }
-
-// =========================================
-//  其他 UI 輔助函式
-// =========================================
 
 function scrollToMove($element) {
     var $container = $('#analysis-container');
     if (!$element || $element.length === 0) return;
-    try {
-        // 計算滾動位置，讓當前棋步顯示在列表上方一點的位置
-        $container.animate({
-            scrollTop: $element.position().top - $container.position().top + $container.scrollTop() - 60
-        }, 150);
-    } catch (e) {}
+    var top = $element[0].offsetTop - 60;
+    $container.stop().animate({ scrollTop: Math.max(0, top) }, 150);
 }
 
-function updateWinRateDisplay(white, black) {
-    $('#win-rate-text').html(`白方: ${white}% | 黑方: ${black}%`);
+function formatEval(cp) {
+    if (cp === null || cp === undefined || isNaN(cp)) return '0.0';
+    if (Math.abs(cp) >= 20000) {
+        var n = Math.round(30000 - Math.abs(cp));
+        if (n <= 0) return '#';
+        return (cp > 0 ? '+' : '−') + 'M' + n;
+    }
+    var v = cp / 100;
+    return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1);
+}
+
+function updateWinRateDisplay(white, black, cp) {
+    $('#wr-white').text(Math.round(white) + '%');
+    $('#wr-black').text(Math.round(black) + '%');
+    $('#eval-text').text(formatEval(cp));
     $('#white-bar').css('width', white + '%');
+}
+
+// =========================================
+//  勝率走勢圖
+// =========================================
+
+var GRAPH_W = 300, GRAPH_H = 64;
+
+function drawEvalGraph() {
+    var svg = document.getElementById('eval-graph');
+    if (!svg) return;
+    var n = currentAnalysisData.length;
+    if (!n) { svg.innerHTML = ''; svg.classList.add('empty'); return; }
+    svg.classList.remove('empty');
+    var pts = [[0, GRAPH_H / 2]];
+    currentAnalysisData.forEach(function (m, i) {
+        var x = n === 1 ? GRAPH_W : (i / (n - 1)) * GRAPH_W;
+        var y = GRAPH_H * (1 - (m.win_rate_white || 50) / 100);
+        pts.push([x, y]);
+    });
+    // 白方優勢 = 下方填色（白色面積）
+    var area = 'M0,' + GRAPH_H + ' ' + pts.map(function (p) { return 'L' + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ') + ' L' + GRAPH_W + ',' + GRAPH_H + ' Z';
+    var marks = '';
+    currentAnalysisData.forEach(function (m, i) {
+        var q = m.move_quality;
+        if (q !== 'Blunder' && q !== 'Mistake') return;
+        var x = n === 1 ? GRAPH_W : (i / (n - 1)) * GRAPH_W;
+        var y = GRAPH_H * (1 - (m.win_rate_white || 50) / 100);
+        marks += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="2.6" fill="var(' + (q === 'Blunder' ? '--q-blunder' : '--q-mistake') + ')" vector-effect="non-scaling-stroke" />';
+    });
+    svg.innerHTML =
+        '<rect x="0" y="0" width="' + GRAPH_W + '" height="' + GRAPH_H + '" fill="var(--bar-black)" />' +
+        '<path d="' + area + '" fill="var(--bar-white)" />' +
+        '<line x1="0" y1="' + GRAPH_H / 2 + '" x2="' + GRAPH_W + '" y2="' + GRAPH_H / 2 + '" stroke="var(--q-good)" stroke-opacity=".5" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" />' +
+        marks +
+        '<line id="eval-marker" x1="0" y1="0" x2="0" y2="' + GRAPH_H + '" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke" style="display:none" />';
+}
+
+function updateGraphMarker(index) {
+    var mk = document.getElementById('eval-marker');
+    var n = currentAnalysisData.length;
+    if (!mk || !n) return;
+    if (index < 0) { mk.style.display = 'none'; return; }
+    var x = n === 1 ? GRAPH_W : (index / (n - 1)) * GRAPH_W;
+    mk.setAttribute('x1', x); mk.setAttribute('x2', x);
+    mk.style.display = '';
+}
+
+// =========================================
+//  主題 / 總結開合
+// =========================================
+
+var THEME_LABEL = { auto: '跟隨系統', light: '淺色', dark: '深色' };
+
+function applyTheme(mode) {
+    if (mode !== 'light' && mode !== 'dark') mode = 'auto';
+    var root = document.documentElement;
+    if (mode === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', mode);
+    var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    $('#theme-color-meta').attr('content', dark ? '#121412' : '#f6f6f3');
+    $('#theme-button .lbl').text(THEME_LABEL[mode]);
+    $('#theme-button').attr('title', '目前：' + THEME_LABEL[mode] + '（點一下切換）');
+}
+
+function cycleTheme() {
+    var order = ['auto', 'light', 'dark'];
+    var cur = store('theme') || 'auto';
+    var next = order[(order.indexOf(cur) + 1) % order.length];
+    store('theme', next);
+    applyTheme(next);
+}
+
+function setSummaryOpen(open) {
+    $('#summary-box').toggleClass('open', open);
+    $('#summary-toggle').attr('aria-expanded', String(open));
+    $('#analysis-summary-content').stop(true, true)[open ? 'slideDown' : 'slideUp'](180);
 }
 
 function displayAnalysis(results) {
     var $container = $('#analysis-container');
-    $container.html("");
-    if (results.length === 0) {
-        $container.append("<p style='padding:10px;'>沒有找到任何棋步。</p>");
-        return;
-    }
-
+    $container.html('');
+    if (results.length === 0) { $container.append('<p>沒有找到任何棋步。</p>'); return; }
     var $list = $("<div class='move-list-container'></div>");
+    var order = [];
     var movesByNum = {};
-    // 按步數分組
-    results.forEach((m, i) => {
-        if (!movesByNum[m.move_number]) movesByNum[m.move_number] = {};
-        movesByNum[m.move_number][m.color] = { ...m, originalIndex: i };
+    results.forEach(function (m, i) {
+        if (!movesByNum[m.move_number]) { movesByNum[m.move_number] = {}; order.push(m.move_number); }
+        movesByNum[m.move_number][m.color] = Object.assign({}, m, { originalIndex: i });
     });
-
-    // 產生列表 HTML
-    for (var num in movesByNum) {
-        var white = movesByNum[num]["White"];
-        var black = movesByNum[num]["Black"];
-        var $pair = $("<div class='move-pair'><div class='move-number'>" + num + ".</div></div>");
-        $pair.append(createMoveColHTML(white));
-        $pair.append(createMoveColHTML(black));
+    order.forEach(function (num) {
+        var $pair = $("<div class='move-pair'><div class='move-number'>" + num + '.</div></div>');
+        $pair.append(createMoveColHTML(movesByNum[num].White));
+        $pair.append(createMoveColHTML(movesByNum[num].Black));
         $list.append($pair);
-    }
+    });
     $container.append($list);
-    showMove(-1); // 顯示初始局面
+    showMove(-1, true);
 }
 
-/**
- * 【修改】產生單一棋步的 HTML (為好棋加入新的 CSS class)
- */
 function createMoveColHTML(data) {
-    if (!data) return "<div class='move-item-col'></div>"; // 如果沒有這一步 (例如最後一步是白棋)
-
-    var quality = data.move_quality || "";
-    var bestMove = data.best_move || "";
-    var moveSan = data.move || "";
-
-    // 1. 決定 CSS class (用於紅/黃/橘色背景)
-    var itemClassSuffix = '';
-    if (quality.includes("Mistake")) itemClassSuffix = ' mistake';
-    if (quality.includes("Blunder")) itemClassSuffix = ' blunder';
-    if (quality.includes("Inaccuracy")) itemClassSuffix = ' inaccuracy';
-
-    // 2. 決定顯示的文字和內容
-    var detailHTML = "";
-    var qualityText = "";
-    
-    // 【新】為「好棋」定義基礎 CSS class
-    var goodMoveBaseClass = "analysis-detail-good"; 
-
-    switch (quality) {
-        case "Best Move":
-            qualityText = "最佳 (Best Move!)";
-            // 我們使用淺藍色 (類似 Chess.com) 來標記最佳
-            detailHTML = `<div class="${goodMoveBaseClass} quality-best"><b>${qualityText}</b></div>`; // <-- 新 class
-            break;
-        case "Excellent":
-            qualityText = "太棒了 (Excellent!)";
-            // 我們使用淺綠色來標記太棒了
-            detailHTML = `<div class="${goodMoveBaseClass} quality-excellent"><b>${qualityText}</b></div>`; // <-- 新 class
-            break;
-        case "Good":
-            qualityText = "很棒 (Good)";
-            // 我們使用淺灰色來標記很棒
-            detailHTML = `<div class="${goodMoveBaseClass} quality-good">${qualityText}</div>`; // <-- 新 class
-            break;
-        case "Inaccuracy":
-            qualityText = "誤著 (Inaccuracy)";
-            // 壞棋的 HTML 保持不變 (它們已經有紅/橘/黃背景了)
-            detailHTML = `<div class="analysis-detail move-col-analysis"><b>${qualityText}</b> 最佳: ${escapeHTML(bestMove)}</div>`;
-            break;
-        case "Mistake":
-            qualityText = "失誤 (Mistake!)";
-            detailHTML = `<div class="analysis-detail move-col-analysis"><b>${qualityText}</b> 最佳: ${escapeHTML(bestMove)}</div>`;
-            break;
-        case "Blunder":
-            qualityText = "大漏著 (Blunder!)";
-            detailHTML = `<div class="analysis-detail move-col-analysis"><b>${qualityText}</b> 最佳: ${escapeHTML(bestMove)}</div>`;
-            break;
-        case "Book Move":
-            qualityText = "開局 (Book)";
-            detailHTML = `<div class="${goodMoveBaseClass} quality-good">${qualityText}</div>`; // Book Move 也用淺灰色
-            break;
-        default:
-             // 如果沒有 quality，就什麼都不顯示
-             detailHTML = "";
-             break;
+    if (!data) return "<div class='move-item-col'></div>";
+    var quality = data.move_quality || '';
+    var bestMove = data.best_move || '';
+    var suffix = '';
+    if (quality === 'Inaccuracy') suffix = ' inaccuracy';
+    if (quality === 'Mistake') suffix = ' mistake';
+    if (quality === 'Blunder') suffix = ' blunder';
+    var info = QUALITY_INFO[quality];
+    var detail = '';
+    if (info) {
+        detail = '<span class="qb ' + info.cls + '" title="' + info.label + '">' + info.sym + '</span><span class="q-label">' + info.label + '</span>';
+        if (suffix && bestMove) detail += '<span class="best-alt">最佳：<b>' + escapeHTML(bestMove) + '</b></span>';
     }
-    
-    // 3. 組合 HTML
-    return `<div class='move-item-col${itemClassSuffix}' data-index="${data.originalIndex}">
-                <span class="move-san">${escapeHTML(moveSan)}</span>
-                ${detailHTML}
-            </div>`;
+    return "<div class='move-item-col" + suffix + "' data-index=\"" + data.originalIndex + '"><span class="move-san">' + escapeHTML(data.move) + '</span>' + detail + '</div>';
 }
+
+var QUALITY_INFO = {
+    'Book Move': { sym: '書', label: '開局', cls: 'q-book' },
+    'Best Move': { sym: '★', label: '最佳', cls: 'q-best' },
+    'Excellent': { sym: '!', label: '很好', cls: 'q-excellent' },
+    'Good': { sym: '✓', label: '不錯', cls: 'q-good' },
+    'Inaccuracy': { sym: '?!', label: '不精確', cls: 'q-inaccuracy' },
+    'Mistake': { sym: '?', label: '失誤', cls: 'q-mistake' },
+    'Blunder': { sym: '??', label: '大漏著', cls: 'q-blunder' }
+};
 
 function displaySummary(summary) {
-    var html = "<h4>對局總結 (評分: 估算水準)</h4>";
-    ['White', 'Black'].forEach(player => {
-        var d = summary[player];
-        var pName = player === 'White' ? '白方' : '黑方';
-        html += `<div class="summary-player-section"><strong>${pName}</strong> | 評分: <strong>${d.elo}</strong> (ACPL: ${d.acpl})<ul>`;
-        html += `<li>超級棒 (Best): ${d["Best Move"]}</li>`;
-        html += `<li>很棒 (Excellent): ${d.Excellent}</li>`;
-        html += `<li>正常 (Good): ${d.Good}</li>`;
-        html += `<li>小錯誤 (Inaccuracy): ${d.Inaccuracy}</li>`;
-        html += `<li>中錯誤 (Mistake): ${d.Mistake}</li>`;
-        html += `<li>大錯誤 (Blunder): ${d.Blunder}</li>`;
-        html += `</ul></div>`;
+    var W = summary.White, B = summary.Black;
+    var keys = ['Book Move', 'Best Move', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder'];
+    var card = function (sym, name, d) {
+        return '<div class="pcard"><div class="pname">' + sym + ' ' + name + '</div><div class="pelo">' + d.elo + '</div><div class="pacpl">ACPL ' + d.acpl + '</div></div>';
+    };
+    var html = '<div class="pcards">' + card('♔', '白方', W) + card('♚', '黑方', B) + '</div>';
+    html += '<table class="sum-table"><thead><tr><th></th>';
+    keys.forEach(function (k) { var i = QUALITY_INFO[k]; html += '<th title="' + i.label + '"><span class="qb ' + i.cls + '">' + i.sym + '</span></th>'; });
+    html += '</tr></thead><tbody>';
+    [['白', W], ['黑', B]].forEach(function (row) {
+        html += '<tr><td>' + row[0] + '</td>';
+        keys.forEach(function (k) { var v = row[1][k]; html += '<td' + (v ? '' : ' class="zero"') + '>' + v + '</td>'; });
+        html += '</tr>';
     });
+    html += '</tbody></table><div class="sum-legend">書 開局．★ 最佳．! 很好．✓ 不錯．?! 不精確．? 失誤．?? 大漏著</div>';
     $('#analysis-summary-content').html(html);
 }
 
+// =========================================
+//  主題
+// =========================================
+
+function pieceThemePath() { return 'img/chesspieces/' + currentPieceTheme + '/{piece}.png'; }
+
 function applyBoardTheme(theme) {
-    $('#myBoard')
-        .removeClass('board-theme-wood board-theme-green board-theme-blue board-theme-grey')
-        .addClass('board-theme-' + theme);
+    $('#myBoard').removeClass('board-theme-wood board-theme-green board-theme-blue board-theme-grey').addClass('board-theme-' + theme);
     currentBoardTheme = theme;
-    localStorage.setItem('boardTheme', theme);
+    store('boardTheme', theme);
 }
 
 function applyPieceTheme(theme) {
     if (!board) return;
     var fen = board.fen();
-    // 清空棋盤 DOM 並重新初始化以應用新棋子圖片
+    var orientation = board.orientation();
     $('#myBoard').empty();
     currentPieceTheme = theme;
-    board = Chessboard('myBoard', {
-        position: fen,
-        draggable: false,
-        pieceTheme: `img/chesspieces/${currentPieceTheme}/{piece}.png`
-    });
-    // 重新應用棋盤主題
+    board = Chessboard('myBoard', { position: fen, orientation: orientation, draggable: false, pieceTheme: pieceThemePath() });
     applyBoardTheme(currentBoardTheme);
-    // 如果當前有顯示棋步，稍微延遲後重繪以恢復高亮和箭頭
-    if (currentMoveIndex >= 0) {
-        setTimeout(() => showMove(currentMoveIndex, true), 50);
-    }
-    localStorage.setItem('pieceTheme', theme);
+    if (currentMoveIndex >= 0) setTimeout(function () { showMove(currentMoveIndex, true); }, 50);
+    store('pieceTheme', theme);
 }
 
 function escapeHTML(str) {
-    return (str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    return String(str == null ? '' : str).replace(/[&<>"']/g, function (m) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+    });
+}
+
+// =========================================
+//  PWA
+// =========================================
+
+function setupPwa() {
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+        navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW 註冊失敗', e); });
+    }
+    var deferred = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferred = e;
+        $('#install-button').show();
+    });
+    $('#install-button').on('click', async function () {
+        if (!deferred) return;
+        deferred.prompt();
+        await deferred.userChoice;
+        deferred = null;
+        $('#install-button').hide();
+    });
+    window.addEventListener('appinstalled', function () { $('#install-button').hide(); });
 }
